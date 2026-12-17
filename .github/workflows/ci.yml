@@ -65,6 +65,9 @@ jobs:
           DATABASE_TEST_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test
         run: uv run pytest tests/integration
 
+      - name: Run MCP contract tests
+        run: uv run pytest tests/contract
+
   frontend:
     name: Frontend Lint, Typecheck, Tests & Build
     runs-on: ubuntu-latest

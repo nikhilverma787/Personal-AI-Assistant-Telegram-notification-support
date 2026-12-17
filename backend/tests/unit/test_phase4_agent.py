@@ -1,0 +1,379 @@
+"""Unit tests for Phase 4 controlled LangGraph agent workflow."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from app.application.dto.chat import ChatRequestInput
+from app.application.interfaces.ai_provider import AIResponse, ToolCall
+from app.application.interfaces.repositories import (
+    AgentRunRepository,
+    ConversationRepository,
+)
+from app.application.services.assistant_service import AssistantService
+from app.core.exceptions import (
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+    ValidationError,
+)
+from app.domain.conversations.entities import (
+    AgentRun,
+    Channel,
+    Conversation,
+    Message,
+    ToolExecution,
+)
+from app.domain.tasks.entities import Task
+from app.domain.users.entities import User
+from app.infrastructure.ai.mock import MockAIProvider
+from tests.unit.test_phase2_domain_and_services import _FakeUnitOfWork
+
+
+class _FullFakeUnitOfWork(_FakeUnitOfWork):
+    """Extends _FakeUnitOfWork with stateful in-memory conversations and agent runs."""
+
+    conversations: ConversationRepository  # type: ignore[assignment]
+    agent_runs: AgentRunRepository  # type: ignore[assignment]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._conversations: dict[uuid.UUID, Conversation] = {}
+        self._messages: list[Message] = []
+        self._runs: dict[uuid.UUID, AgentRun] = {}
+        self._tools: list[ToolExecution] = []
+
+    async def __aenter__(self) -> _FullFakeUnitOfWork:
+        await super().__aenter__()
+        self.conversations = _StatefulConvRepo(self._conversations, self._messages)
+        self.agent_runs = _StatefulRunRepo(self._runs, self._tools)
+        return self
+
+
+class _StatefulConvRepo:
+    def __init__(self, convs: dict[uuid.UUID, Conversation], msgs: list[Message]) -> None:
+        self._convs = convs
+        self._msgs = msgs
+
+    async def get_or_create_for_channel(
+        self,
+        *,
+        user_id: uuid.UUID,
+        channel: Channel,
+        conversation_id: uuid.UUID | None = None,
+    ) -> Conversation:
+        if conversation_id and conversation_id in self._convs:
+            conv = self._convs[conversation_id]
+            if conv.user_id == user_id:
+                return conv
+        new_conv = Conversation(id=uuid.uuid4(), user_id=user_id, channel=channel)
+        self._convs[new_conv.id] = new_conv
+        return new_conv
+
+    async def get_by_id_for_user(
+        self, conversation_id: uuid.UUID, user_id: uuid.UUID
+    ) -> Conversation | None:
+        conv = self._convs.get(conversation_id)
+        return conv if conv and conv.user_id == user_id else None
+
+    async def list_for_user(self, user_id: uuid.UUID, *, limit: int = 50) -> list[Conversation]:
+        return [c for c in self._convs.values() if c.user_id == user_id][:limit]
+
+    async def add_message(self, message: Message) -> Message:
+        self._msgs.append(message)
+        return message
+
+    async def list_messages(
+        self, conversation_id: uuid.UUID, user_id: uuid.UUID, *, limit: int = 50
+    ) -> list[Message]:
+        return [m for m in self._msgs if m.conversation_id == conversation_id][:limit]
+
+
+class _StatefulRunRepo:
+    def __init__(self, runs: dict[uuid.UUID, AgentRun], tools: list[ToolExecution]) -> None:
+        self._runs = runs
+        self._tools = tools
+
+    async def create_run(self, run: AgentRun) -> AgentRun:
+        self._runs[run.id] = run
+        return run
+
+    async def update_run(self, run: AgentRun) -> AgentRun:
+        self._runs[run.id] = run
+        return run
+
+    async def add_tool_execution(self, execution: ToolExecution) -> ToolExecution:
+        self._tools.append(execution)
+        return execution
+
+    async def list_runs_for_user(self, user_id: uuid.UUID, *, limit: int = 50) -> list[AgentRun]:
+        return [r for r in self._runs.values() if r.user_id == user_id][:limit]
+
+    async def list_tool_executions(
+        self, agent_run_id: uuid.UUID, user_id: uuid.UUID
+    ) -> list[ToolExecution]:
+        return [t for t in self._tools if t.agent_run_id == agent_run_id]
+
+
+async def _seed_user(uow: _FullFakeUnitOfWork) -> uuid.UUID:
+    uid = uuid.uuid4()
+    async with uow:
+        await uow.users.create(User(id=uid, email="agent@example.com", password_hash="hash"))
+        await uow.commit()
+    return uid
+
+
+@pytest.mark.asyncio
+async def test_agent_list_tasks_direct_path() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    async with uow:
+        await uow.tasks.create(Task(id=uuid.uuid4(), user_id=user_id, title="Review PR"))
+        await uow.commit()
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(content="You have 1 task: Review PR.", provider="mock", model="mock-model")
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="list tasks"),
+    )
+
+    assert res.status == "completed"
+    assert len(res.tool_executions) == 1
+    assert res.tool_executions[0].tool_name == "list_tasks"
+    assert res.tool_executions[0].status == "succeeded"
+    assert "Review PR" in res.response
+
+
+@pytest.mark.asyncio
+async def test_agent_create_task_executes_tool_and_records_run() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="tc1",
+                        name="create_task",
+                        arguments={"title": "Prepare sprint demo", "priority": "high"},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Created task 'Prepare sprint demo' with high priority.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Create a high priority task to prepare sprint demo"),
+    )
+
+    assert res.status == "completed"
+    assert res.tool_executions[0].tool_name == "create_task"
+    assert res.tool_executions[0].status == "succeeded"
+
+    async with uow:
+        tasks = await uow.tasks.list_for_user(user_id)
+    assert len(tasks) == 1
+    assert tasks[0].title == "Prepare sprint demo"
+
+
+@pytest.mark.asyncio
+async def test_agent_asks_clarification_for_ambiguous_request() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+
+    svc = AssistantService(uow=uow, ai_provider=MockAIProvider())
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="delete it"),
+    )
+
+    assert res.intent == "clarification"
+    assert "clarify" in res.response.lower()
+    assert res.tool_executions == []
+
+
+@pytest.mark.asyncio
+async def test_agent_requires_confirmation_for_destructive_action_and_respects_denial() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    task_id = uuid.uuid4()
+    async with uow:
+        await uow.tasks.create(Task(id=task_id, user_id=user_id, title="Sensitive task"))
+        await uow.commit()
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(id="del-1", name="delete_task", arguments={"task_id": str(task_id)}),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Deleted the task as confirmed.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+
+    # Step 1: Request deletion without confirmation -> pauses
+    step1 = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message=f"Delete task {task_id}"),
+    )
+    assert step1.awaiting_confirmation is True
+    assert step1.status == "awaiting_confirmation"
+    assert len(step1.pending_tool_calls) == 1
+    assert step1.tool_executions == []
+
+    # Step 2a: Deny confirmation -> task remains intact
+    denied = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(
+            message="No, cancel",
+            conversation_id=step1.conversation_id,
+            confirmed_action=False,
+            pending_tool_calls=step1.pending_tool_calls,
+        ),
+    )
+    assert denied.awaiting_confirmation is False
+    assert "cancelled" in denied.response.lower()
+    async with uow:
+        assert await uow.tasks.get_by_id_for_user(task_id, user_id) is not None
+
+    # Step 2b: Approve confirmation -> task gets deleted
+    approved = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(
+            message="Yes, delete it",
+            conversation_id=step1.conversation_id,
+            confirmed_action=True,
+            pending_tool_calls=step1.pending_tool_calls,
+        ),
+    )
+    assert approved.status == "completed"
+    assert approved.tool_executions[0].tool_name == "delete_task"
+    async with uow:
+        assert await uow.tasks.get_by_id_for_user(task_id, user_id) is None
+
+
+@pytest.mark.asyncio
+async def test_agent_rejects_invalid_tool_calls_and_reports_tool_failure_honestly() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+
+    # Unknown tool is blocked in check_permissions
+    mock_unknown = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(ToolCall(id="x1", name="drop_database", arguments={}),),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            )
+        ]
+    )
+    svc_unknown = AssistantService(uow=uow, ai_provider=mock_unknown)
+    res_unknown = await svc_unknown.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Drop everything"),
+    )
+    assert res_unknown.status == "failed"
+    assert "Blocked unapproved operation" in res_unknown.response
+    assert res_unknown.tool_executions == []
+
+    # Valid tool targeting missing task ID fails validation and reports failure honestly
+    missing_id = uuid.uuid4()
+    mock_missing = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="c1",
+                        name="complete_task",
+                        arguments={"task_id": str(missing_id)},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            )
+        ]
+    )
+    svc_missing = AssistantService(uow=uow, ai_provider=mock_missing)
+    res_missing = await svc_missing.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message=f"Complete task {missing_id}"),
+    )
+    assert res_missing.status == "failed"
+    assert res_missing.tool_executions[0].status == "failed"
+    assert "could not be completed" in res_missing.response.lower()
+
+
+@pytest.mark.asyncio
+async def test_agent_respects_max_steps_and_handles_provider_failures_safely() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+
+    # Max steps enforced
+    svc_bounded = AssistantService(uow=uow, ai_provider=MockAIProvider(), max_steps=2)
+    with pytest.raises(ValidationError, match="Maximum agent workflow steps exceeded"):
+        await svc_bounded.handle_message(
+            user_id=user_id,
+            channel=Channel.WEB,
+            payload=ChatRequestInput(message="hello"),
+        )
+
+    # Provider timeout produces safe user response
+    timeout_ai = MockAIProvider(scripted_responses=[ProviderTimeoutError("timed out")])
+    svc_timeout = AssistantService(uow=uow, ai_provider=timeout_ai)
+    res_timeout = await svc_timeout.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="create a task"),
+    )
+    assert res_timeout.status == "failed"
+    assert "timed out" in res_timeout.response.lower()
+
+    # Provider rate limit produces safe user response
+    rl_ai = MockAIProvider(scripted_responses=[ProviderRateLimitError("rate limited")])
+    svc_rl = AssistantService(uow=uow, ai_provider=rl_ai)
+    res_rl = await svc_rl.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="create a reminder tomorrow"),
+    )
+    assert res_rl.status == "failed"
+    assert "rate-limited" in res_rl.response.lower()

@@ -28,6 +28,7 @@ def test_settings() -> Settings:
         database_url="postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test",
         database_test_url="postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test",
         cors_origins="http://localhost:5173",
+        mcp_enabled=False,
     )
 
 

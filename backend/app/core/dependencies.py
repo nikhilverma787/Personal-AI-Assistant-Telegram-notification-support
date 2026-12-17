@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto.auth import UserDTO
 from app.application.interfaces.ai_provider import AIProvider
+from app.application.services.assistant_service import AssistantService
 from app.application.services.auth_service import AuthService
 from app.application.services.dashboard_service import DashboardService
 from app.application.services.memory_service import MemoryService
@@ -88,6 +89,14 @@ def get_dashboard_service(
 ) -> DashboardService:
     """Provide DashboardService instance."""
     return DashboardService(uow=uow)
+
+
+def get_assistant_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    ai_provider: AIProvider = Depends(get_ai_provider),
+) -> AssistantService:
+    """Provide AssistantService instance."""
+    return AssistantService(uow=uow, ai_provider=ai_provider)
 
 
 async def get_current_user(
