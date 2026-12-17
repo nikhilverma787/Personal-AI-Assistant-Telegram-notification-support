@@ -25,6 +25,8 @@ async def test_health_ready_against_real_postgresql() -> None:
     settings = Settings(
         app_env="test",
         secret_key=SecretStr("integration-test-secret-key-at-least-32-chars"),
+        ai_provider="mock",
+        ai_model="mock-model",
         database_url=db_url,
         database_test_url=db_url,
     )

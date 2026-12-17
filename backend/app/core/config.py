@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     # AI
     ai_provider: Literal["gemini", "groq", "mock"] = "gemini"
     ai_model: str = "gemini-2.5-flash"
+    ai_timeout_seconds: float = Field(default=20.0, gt=0.1, le=120.0)
+    ai_max_retries: int = Field(default=1, ge=0, le=5)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
 

@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto.auth import UserDTO
+from app.application.interfaces.ai_provider import AIProvider
 from app.application.services.auth_service import AuthService
 from app.application.services.dashboard_service import DashboardService
 from app.application.services.memory_service import MemoryService
@@ -27,6 +28,11 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 def get_app_settings(request: Request) -> Settings:
     """Resolve the active Settings instance from application state."""
     return cast("Settings", request.app.state.settings)
+
+
+def get_ai_provider(request: Request) -> AIProvider:
+    """Resolve the initialised AIProvider from application state."""
+    return cast("AIProvider", request.app.state.ai_provider)
 
 
 def get_database_manager(request: Request) -> DatabaseManager:

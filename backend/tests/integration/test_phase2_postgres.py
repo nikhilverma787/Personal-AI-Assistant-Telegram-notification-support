@@ -40,6 +40,8 @@ def _integration_settings() -> Settings:
     return Settings(
         app_env="test",
         secret_key=SecretStr("phase2-postgres-integration-secret-key-32-chars"),
+        ai_provider="mock",
+        ai_model="mock-model",
         database_url=db_url,
         database_test_url=db_url,
     )

@@ -14,6 +14,7 @@ from app.api.v1 import api_v1_router
 from app.core.config import Settings, get_settings, validate_startup_config
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import RequestContextMiddleware, configure_logging
+from app.infrastructure.ai.factory import create_ai_provider
 from app.infrastructure.database.session import DatabaseManager
 
 logger = logging.getLogger("app.main")
@@ -31,8 +32,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        ai_provider = create_ai_provider(resolved_settings)
         db_manager = DatabaseManager(resolved_settings)
         app.state.settings = resolved_settings
+        app.state.ai_provider = ai_provider
         app.state.db_manager = db_manager
         logger.info(
             "Application startup complete",
