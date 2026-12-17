@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "staging", "production"] = "development"
     app_name: str = "personal-ai-assistant"
     secret_key: SecretStr = Field(default=SecretStr(DEFAULT_DEV_SECRET_KEY))
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=1440, ge=5, le=43200)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # AI

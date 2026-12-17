@@ -5,11 +5,23 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import cast
 
-from fastapi import Request
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application.dto.auth import UserDTO
+from app.application.services.auth_service import AuthService
+from app.application.services.dashboard_service import DashboardService
+from app.application.services.memory_service import MemoryService
+from app.application.services.reminder_service import ReminderService
+from app.application.services.task_service import TaskService
 from app.core.config import Settings
+from app.core.exceptions import PermissionDeniedError
+from app.core.security import decode_access_token
 from app.infrastructure.database.session import DatabaseManager
+from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
+
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -27,3 +39,65 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
     db_manager = get_database_manager(request)
     async for session in db_manager.session_scope():
         yield session
+
+
+def get_unit_of_work(
+    db_manager: DatabaseManager = Depends(get_database_manager),
+) -> SqlAlchemyUnitOfWork:
+    """Provide a fresh UnitOfWork bound to the database session factory."""
+    return SqlAlchemyUnitOfWork(db_manager.session_factory)
+
+
+def get_auth_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    settings: Settings = Depends(get_app_settings),
+) -> AuthService:
+    """Provide AuthService instance."""
+    return AuthService(uow=uow, settings=settings)
+
+
+def get_task_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+) -> TaskService:
+    """Provide TaskService instance."""
+    return TaskService(uow=uow)
+
+
+def get_reminder_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+) -> ReminderService:
+    """Provide ReminderService instance."""
+    return ReminderService(uow=uow)
+
+
+def get_memory_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+) -> MemoryService:
+    """Provide MemoryService instance."""
+    return MemoryService(uow=uow)
+
+
+def get_dashboard_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+) -> DashboardService:
+    """Provide DashboardService instance."""
+    return DashboardService(uow=uow)
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    settings: Settings = Depends(get_app_settings),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> UserDTO:
+    """Authenticate bearer JWT and resolve the active user profile."""
+    if credentials is None or not credentials.credentials:
+        raise PermissionDeniedError("Authentication credentials are required.")
+    user_id = decode_access_token(
+        token=credentials.credentials,
+        secret_key=settings.secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
+    try:
+        return await auth_service.get_profile(user_id)
+    except Exception as exc:
+        raise PermissionDeniedError("Authenticated user account is invalid.") from exc

@@ -54,6 +54,11 @@ jobs:
       - name: Run unit tests
         run: uv run pytest tests/unit
 
+      - name: Validate Alembic migrations
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test
+        run: uv run alembic upgrade head
+
       - name: Run PostgreSQL integration tests
         env:
           RUN_POSTGRES_INTEGRATION: "1"

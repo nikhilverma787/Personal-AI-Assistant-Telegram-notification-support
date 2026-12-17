@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.logging import get_request_id
+from app.domain.exceptions import DomainError
 
 logger = logging.getLogger("app.exceptions")
 
@@ -141,6 +142,24 @@ def register_exception_handlers(app: FastAPI) -> None:
                 code=exc.code,
                 message=exc.message,
                 details=exc.details,
+            ),
+        )
+
+    @app.exception_handler(DomainError)
+    async def handle_domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        logger.warning(
+            "Domain error handled",
+            extra={
+                "error_code": exc.code,
+                "status_code": exc.status_code,
+                "path": request.url.path,
+            },
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_error_payload(
+                code=exc.code,
+                message=exc.message,
             ),
         )
 
