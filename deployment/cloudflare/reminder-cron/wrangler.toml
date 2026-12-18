@@ -1,0 +1,9 @@
+name = "pa-assistant-reminder-cron"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+BACKEND_URL = "https://your-backend.onrender.com"

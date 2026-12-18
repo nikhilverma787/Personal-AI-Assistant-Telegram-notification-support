@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.health import health_router
+from app.api.internal import internal_router
 from app.api.v1 import api_v1_router
 from app.core.config import Settings, get_settings, validate_startup_config
 from app.core.exceptions import register_exception_handlers
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
     application.include_router(health_router)
+    application.include_router(internal_router)
     application.include_router(api_v1_router)
 
     if mcp_server is not None:

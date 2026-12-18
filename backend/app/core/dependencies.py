@@ -15,6 +15,7 @@ from app.application.services.assistant_service import AssistantService
 from app.application.services.auth_service import AuthService
 from app.application.services.dashboard_service import DashboardService
 from app.application.services.memory_service import MemoryService
+from app.application.services.reminder_dispatch_service import DispatchRemindersService
 from app.application.services.reminder_service import ReminderService
 from app.application.services.task_service import TaskService
 from app.application.services.telegram_service import TelegramService
@@ -116,6 +117,19 @@ def get_telegram_service(
         uow=uow,
         telegram_client=telegram_client,
         assistant_service=assistant_service,
+    )
+
+
+def get_dispatch_reminders_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    telegram_client: TelegramClient = Depends(get_telegram_client),
+    settings: Settings = Depends(get_app_settings),
+) -> DispatchRemindersService:
+    """Provide DispatchRemindersService instance."""
+    return DispatchRemindersService(
+        uow=uow,
+        telegram_client=telegram_client,
+        batch_size=settings.reminder_batch_size,
     )
 
 
