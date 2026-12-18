@@ -1,5 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import { PageShell } from "../components/PageShell";
+import { ProtectedRoute } from "../components/ProtectedRoute";
+import { AgentActivityPage } from "../features/activity/AgentActivityPage";
 import { AssistantPage } from "../features/assistant/AssistantPage";
 import { AuthPage } from "../features/auth/AuthPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
@@ -11,12 +13,55 @@ export function AppRoutes() {
   return (
     <PageShell>
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
         <Route path="/login" element={<AuthPage />} />
-        <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/reminders" element={<RemindersPage />} />
-        <Route path="/assistant" element={<AssistantPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
+        <Route
+          path="/"
+          element={
+            <ProtectedRoute>
+              <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/tasks"
+          element={
+            <ProtectedRoute>
+              <TasksPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/reminders"
+          element={
+            <ProtectedRoute>
+              <RemindersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/assistant"
+          element={
+            <ProtectedRoute>
+              <AssistantPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/activity"
+          element={
+            <ProtectedRoute>
+              <AgentActivityPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <ProtectedRoute>
+              <SettingsPage />
+            </ProtectedRoute>
+          }
+        />
       </Routes>
     </PageShell>
   );

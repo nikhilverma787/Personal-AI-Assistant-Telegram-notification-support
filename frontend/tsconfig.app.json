@@ -19,5 +19,6 @@
     "noUncheckedSideEffectImports": true,
     "types": ["vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests/unit", "tests/setup.ts"],
+  "exclude": ["tests/e2e"]
 }

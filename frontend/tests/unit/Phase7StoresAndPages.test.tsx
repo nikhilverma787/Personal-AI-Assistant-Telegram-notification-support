@@ -1,0 +1,150 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import { StoreProvider } from "../../src/app/StoreContext";
+import { RemindersPage } from "../../src/features/reminders/RemindersPage";
+import type { ChatService } from "../../src/services/chatService";
+import type { ReminderService } from "../../src/services/reminderService";
+import type { TaskService } from "../../src/services/taskService";
+import { ChatStore } from "../../src/stores/ChatStore";
+import { ReminderStore } from "../../src/stores/ReminderStore";
+import { RootStore } from "../../src/stores/RootStore";
+import { TaskStore } from "../../src/stores/TaskStore";
+import type { Task } from "../../src/types/domain";
+import { formatDateTimeInTimezone } from "../../src/utils/datetime";
+
+describe("MobX Stores and Phase 7 UI", () => {
+  it("TaskStore filters tasks by status, priority, and search query", () => {
+    const store = new TaskStore();
+    const base: Omit<Task, "id" | "title" | "status" | "priority"> = {
+      user_id: "u1",
+      description: "",
+      due_at: null,
+      completed_at: null,
+      created_at: "2026-12-17T00:00:00Z",
+      updated_at: "2026-12-17T00:00:00Z",
+    };
+    store.tasks = [
+      { ...base, id: "1", title: "Buy milk", status: "pending", priority: "low" },
+      { ...base, id: "2", title: "Deploy API", status: "completed", priority: "high" },
+      { ...base, id: "3", title: "Audit security", status: "pending", priority: "high" },
+    ];
+
+    store.setStatusFilter("pending");
+    store.setPriorityFilter("high");
+    expect(store.filteredTasks.map((t) => t.id)).toEqual(["3"]);
+
+    store.setStatusFilter("all");
+    store.setPriorityFilter("all");
+    store.setSearchQuery("deploy");
+    expect(store.filteredTasks.map((t) => t.id)).toEqual(["2"]);
+  });
+
+  it("TaskStore prevents duplicate task creation while submitting", async () => {
+    let resolveCreate!: (task: Task) => void;
+    const createTask = vi.fn().mockImplementation(
+      () =>
+        new Promise<Task>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const store = new TaskStore({
+      createTask,
+      listTasks: vi.fn().mockResolvedValue([]),
+    } as unknown as TaskService);
+
+    const first = store.createTask({ title: "One", priority: "medium" });
+    const second = store.createTask({ title: "One", priority: "medium" });
+    expect(createTask).toHaveBeenCalledTimes(1);
+
+    resolveCreate({
+      id: "t1",
+      user_id: "u1",
+      title: "One",
+      description: "",
+      status: "pending",
+      priority: "medium",
+      due_at: null,
+      completed_at: null,
+      created_at: "2026-12-17T00:00:00Z",
+      updated_at: "2026-12-17T00:00:00Z",
+    });
+
+    expect(await first).toBe(true);
+    expect(await second).toBe(false);
+  });
+
+  it("ChatStore prevents duplicate message submissions and records tool activity", async () => {
+    let resolveSend!: (value: unknown) => void;
+    const sendMessage = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+    const chatStore = new ChatStore({
+      sendMessage,
+      listConversations: vi.fn().mockResolvedValue([]),
+      listMessages: vi.fn().mockResolvedValue([]),
+    } as unknown as ChatService);
+
+    const p1 = chatStore.sendMessage("list tasks");
+    const p2 = chatStore.sendMessage("list tasks");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    resolveSend({
+      conversation_id: "c1",
+      agent_run_id: "r1",
+      response: "You have 0 tasks.",
+      intent: "task",
+      status: "completed",
+      awaiting_confirmation: false,
+      confirmation_prompt: null,
+      pending_tool_calls: [],
+      tool_executions: [{ tool_name: "list_tasks", status: "succeeded", duration_ms: 4 }],
+    });
+
+    expect(await p1).toBe(true);
+    expect(await p2).toBe(false);
+    expect(chatStore.lastToolExecutions[0].tool_name).toBe("list_tasks");
+  });
+
+  it("RemindersPage validates required scheduled time before calling API", async () => {
+    const createReminder = vi.fn();
+    const mockReminderApi = {
+      listReminders: vi.fn().mockResolvedValue([]),
+      createReminder,
+    } as unknown as ReminderService;
+
+    const rootStore = new RootStore({
+      reminderStore: new ReminderStore(mockReminderApi),
+    });
+
+    render(
+      <StoreProvider store={rootStore}>
+        <MemoryRouter>
+          <RemindersPage />
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/reminder message/i), {
+      target: { value: "Doctor appointment" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /schedule reminder/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Scheduled date and time are required.",
+      );
+    });
+    expect(createReminder).not.toHaveBeenCalled();
+  });
+
+  it("formats timestamps according to the user's configured timezone", () => {
+    const utcFormatted = formatDateTimeInTimezone("2026-12-20T10:00:00Z", "UTC");
+    const istFormatted = formatDateTimeInTimezone("2026-12-20T10:00:00Z", "Asia/Kolkata");
+    expect(utcFormatted).not.toEqual(istFormatted);
+    expect(istFormatted).toMatch(/3:30|15:30/);
+  });
+});

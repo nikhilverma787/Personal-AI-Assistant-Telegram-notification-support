@@ -7,23 +7,41 @@ export interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  skipAuth?: boolean;
 }
 
 export class ApiClient {
   private readonly baseUrl: string;
+  private tokenProvider: (() => string | null) | null = null;
+  private unauthorizedHandler: (() => void) | null = null;
 
   constructor(baseUrl = DEFAULT_BASE_URL) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
+  setTokenProvider(provider: () => string | null): void {
+    this.tokenProvider = provider;
+  }
+
+  setUnauthorizedHandler(handler: () => void): void {
+    this.unauthorizedHandler = handler;
+  }
+
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = "GET", body, signal, headers = {} } = options;
+    const { method = "GET", body, signal, headers = {}, skipAuth = false } = options;
     const url = `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
 
     const requestHeaders: Record<string, string> = {
       Accept: "application/json",
       ...headers,
     };
+
+    if (!skipAuth && this.tokenProvider) {
+      const token = this.tokenProvider();
+      if (token) {
+        requestHeaders.Authorization = `Bearer ${token}`;
+      }
+    }
 
     let serializedBody: string | undefined;
     if (body !== undefined) {
@@ -54,7 +72,21 @@ export class ApiClient {
         // Response body was not JSON; preserve status-based error.
       }
 
+      if (
+        !skipAuth &&
+        (response.status === 401 ||
+          (response.status === 403 &&
+            (message.toLowerCase().includes("token") ||
+              message.toLowerCase().includes("authentication"))))
+      ) {
+        this.unauthorizedHandler?.();
+      }
+
       throw new ApiClientError(message, response.status, code, requestId);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
     }
 
     return (await response.json()) as T;
