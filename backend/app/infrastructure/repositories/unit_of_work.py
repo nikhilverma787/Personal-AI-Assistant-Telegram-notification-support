@@ -11,6 +11,7 @@ from app.infrastructure.repositories.conversation_repository import (
 from app.infrastructure.repositories.memory_repository import SqlAlchemyMemoryRepository
 from app.infrastructure.repositories.reminder_repository import SqlAlchemyReminderRepository
 from app.infrastructure.repositories.task_repository import SqlAlchemyTaskRepository
+from app.infrastructure.repositories.telegram_repository import SqlAlchemyTelegramRepository
 from app.infrastructure.repositories.user_repository import SqlAlchemyUserRepository
 
 
@@ -29,6 +30,7 @@ class SqlAlchemyUnitOfWork:
         self.memories = SqlAlchemyMemoryRepository(self._session)
         self.conversations = SqlAlchemyConversationRepository(self._session)
         self.agent_runs = SqlAlchemyAgentRunRepository(self._session)
+        self.telegram = SqlAlchemyTelegramRepository(self._session)
         return self
 
     async def __aexit__(

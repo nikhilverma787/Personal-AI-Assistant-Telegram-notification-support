@@ -1,0 +1,209 @@
+"""Unit tests for Phase 5 Telegram Bot adapter, webhook verification, linking, and idempotency."""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+
+from app.application.dto.telegram import TelegramWebhookUpdate
+from app.application.interfaces.ai_provider import AIResponse, ToolCall
+from app.application.services.assistant_service import AssistantService
+from app.application.services.telegram_service import TelegramService
+from app.core.config import Settings
+from app.core.dependencies import get_telegram_service
+from app.core.exceptions import TelegramDeliveryError
+from app.domain.users.entities import User
+from app.infrastructure.ai.mock import MockAIProvider
+from app.infrastructure.telegram.client import NoopTelegramClient, TelegramBotClient
+from app.main import create_app
+from tests.unit.test_phase4_agent import _FullFakeUnitOfWork
+
+
+@pytest.mark.asyncio
+async def test_telegram_bot_client_send_rate_limit_and_permanent_error() -> None:
+    calls: list[dict[str, object]] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        calls.append({"url": str(request.url)})
+        return httpx.Response(200, json={"ok": True})
+
+    bot = TelegramBotClient(
+        bot_token="bot-secret-123",
+        transport=httpx.MockTransport(ok_handler),
+    )
+    await bot.send_message(chat_id=1001, text="Hello")
+    assert len(calls) == 1
+
+    def rate_limit_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"parameters": {"retry_after": 10}})
+
+    bot_rl = TelegramBotClient(
+        bot_token="bot-secret-123",
+        max_retries=0,
+        transport=httpx.MockTransport(rate_limit_handler),
+    )
+    with pytest.raises(TelegramDeliveryError) as exc_rl:
+        await bot_rl.send_message(chat_id=1001, text="Hello")
+    assert exc_rl.value.details["retryable"] is True
+
+    def blocked_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"description": "Forbidden: bot was blocked by the user"})
+
+    bot_blocked = TelegramBotClient(
+        bot_token="bot-secret-123",
+        transport=httpx.MockTransport(blocked_handler),
+    )
+    with pytest.raises(TelegramDeliveryError) as exc_perm:
+        await bot_blocked.send_message(chat_id=1001, text="Hello")
+    assert exc_perm.value.details["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_telegram_webhook_secret_validation() -> None:
+    settings = Settings(
+        app_env="test",
+        secret_key=SecretStr("phase5-secret-key-that-is-at-least-32-characters"),
+        ai_provider="mock",
+        ai_model="mock-model",
+        telegram_webhook_secret=SecretStr("tg-webhook-secret-xyz"),
+        mcp_enabled=False,
+    )
+    app = create_app(settings=settings)
+    uow = _FullFakeUnitOfWork()
+    tg_service = TelegramService(
+        uow=uow,
+        telegram_client=NoopTelegramClient(),
+        assistant_service=AssistantService(uow=uow, ai_provider=MockAIProvider()),
+    )
+    app.dependency_overrides[get_telegram_service] = lambda: tg_service
+
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            bad = await client.post(
+                "/api/v1/telegram/webhook",
+                headers={"X-Telegram-Bot-Api-Secret-Token": "wrong-secret"},
+                json={"update_id": 100},
+            )
+            assert bad.status_code == 403
+
+            good = await client.post(
+                "/api/v1/telegram/webhook",
+                headers={"X-Telegram-Bot-Api-Secret-Token": "tg-webhook-secret-xyz"},
+                json={"update_id": 100},
+            )
+            assert good.status_code == 200
+            assert good.json()["status"] == "ignored"
+
+
+@pytest.mark.asyncio
+async def test_telegram_account_linking_dedup_and_agent_execution() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = uuid.uuid4()
+    async with uow:
+        await uow.users.create(User(id=user_id, email="tguser@example.com", password_hash="hash"))
+        await uow.commit()
+
+    tg_client = NoopTelegramClient()
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="tg-tc-1",
+                        name="create_task",
+                        arguments={"title": "Buy milk from Telegram"},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Added task 'Buy milk from Telegram'.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    tg_service = TelegramService(
+        uow=uow,
+        telegram_client=tg_client,
+        assistant_service=AssistantService(uow=uow, ai_provider=mock_ai),
+    )
+
+    # 1. Unlinked user gets onboarding prompt
+    unlinked = await tg_service.handle_webhook_update(
+        TelegramWebhookUpdate.model_validate(
+            {
+                "update_id": 1,
+                "message": {
+                    "message_id": 10,
+                    "chat": {"id": 555},
+                    "from": {"id": 777},
+                    "text": "hi",
+                },
+            }
+        )
+    )
+    assert unlinked.status == "unlinked_user"
+    assert "not linked" in tg_client.sent_messages[-1][1].lower()
+
+    # 2. Generate link code and link via /link <CODE>
+    link_dto = await tg_service.generate_link_code(user_id)
+    linked = await tg_service.handle_webhook_update(
+        TelegramWebhookUpdate.model_validate(
+            {
+                "update_id": 2,
+                "message": {
+                    "message_id": 11,
+                    "chat": {"id": 555},
+                    "from": {"id": 777},
+                    "text": f"/link {link_dto.code}",
+                },
+            }
+        )
+    )
+    assert linked.status == "linked"
+
+    # 3. Linked user sends natural-language task creation
+    processed = await tg_service.handle_webhook_update(
+        TelegramWebhookUpdate.model_validate(
+            {
+                "update_id": 3,
+                "message": {
+                    "message_id": 12,
+                    "chat": {"id": 555},
+                    "from": {"id": 777},
+                    "text": "Create a task to buy milk from Telegram",
+                },
+            }
+        )
+    )
+    assert processed.status == "processed"
+    assert "Buy milk from Telegram" in tg_client.sent_messages[-1][1]
+
+    # 4. Duplicate update_id=3 is ignored without duplicate side effects
+    dup = await tg_service.handle_webhook_update(
+        TelegramWebhookUpdate.model_validate(
+            {
+                "update_id": 3,
+                "message": {
+                    "message_id": 12,
+                    "chat": {"id": 555},
+                    "from": {"id": 777},
+                    "text": "Create a task to buy milk from Telegram",
+                },
+            }
+        )
+    )
+    assert dup.status == "duplicate_ignored"
+
+    async with uow:
+        tasks = await uow.tasks.list_for_user(user_id)
+    assert len(tasks) == 1

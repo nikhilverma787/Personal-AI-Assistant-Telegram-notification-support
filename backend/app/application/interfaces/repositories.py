@@ -133,6 +133,18 @@ class AgentRunRepository(Protocol):
     ) -> Sequence[ToolExecution]: ...
 
 
+class TelegramRepository(Protocol):
+    """Persistence contract for Telegram update deduplication and linking codes."""
+
+    async def mark_update_processed(
+        self, *, update_id: int, telegram_user_id: int | None
+    ) -> bool: ...
+    async def create_link_code(
+        self, *, code: str, user_id: uuid.UUID, expires_at: datetime
+    ) -> None: ...
+    async def consume_link_code(self, *, code: str, now: datetime) -> uuid.UUID | None: ...
+
+
 class UnitOfWork(Protocol):
     """Explicit transaction boundary managing repositories."""
 
@@ -153,6 +165,9 @@ class UnitOfWork(Protocol):
 
     @property
     def agent_runs(self) -> AgentRunRepository: ...
+
+    @property
+    def telegram(self) -> TelegramRepository: ...
 
     async def __aenter__(self) -> UnitOfWork: ...
     async def __aexit__(

@@ -11,8 +11,10 @@ from app.application.dto.auth import (
     UpdateProfileInput,
     UserDTO,
 )
+from app.application.dto.telegram import TelegramLinkCodeDTO
 from app.application.services.auth_service import AuthService
-from app.core.dependencies import get_auth_service, get_current_user
+from app.application.services.telegram_service import TelegramService
+from app.core.dependencies import get_auth_service, get_current_user, get_telegram_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -53,3 +55,12 @@ async def update_me(
 ) -> UserDTO:
     """Update display name or timezone for the authenticated user."""
     return await auth_service.update_profile(current_user.id, payload)
+
+
+@router.post("/telegram-link-code", response_model=TelegramLinkCodeDTO)
+async def create_telegram_link_code(
+    current_user: UserDTO = Depends(get_current_user),
+    telegram_service: TelegramService = Depends(get_telegram_service),
+) -> TelegramLinkCodeDTO:
+    """Generate a one-time code to link the user's Telegram account."""
+    return await telegram_service.generate_link_code(current_user.id)

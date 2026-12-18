@@ -244,6 +244,33 @@ class _InMemoryAgentRunRepo:
         return []
 
 
+class _InMemoryTelegramRepo:
+    def __init__(self) -> None:
+        self.updates: set[int] = set()
+        self.codes: dict[str, tuple[uuid.UUID, datetime, datetime | None]] = {}
+
+    async def mark_update_processed(self, *, update_id: int, telegram_user_id: int | None) -> bool:
+        if update_id in self.updates:
+            return False
+        self.updates.add(update_id)
+        return True
+
+    async def create_link_code(
+        self, *, code: str, user_id: uuid.UUID, expires_at: datetime
+    ) -> None:
+        self.codes[code] = (user_id, expires_at, None)
+
+    async def consume_link_code(self, *, code: str, now: datetime) -> uuid.UUID | None:
+        entry = self.codes.get(code.strip())
+        if entry is None:
+            return None
+        uid, exp, used = entry
+        if used is not None or exp < now:
+            return None
+        self.codes[code.strip()] = (uid, exp, now)
+        return uid
+
+
 class _FakeUnitOfWork:
     """In-memory UnitOfWork supporting commit and rollback semantics."""
 
@@ -260,6 +287,7 @@ class _FakeUnitOfWork:
         self.memories = _InMemoryMemoryRepo(self._committed_memories)
         self.conversations = _InMemoryConversationRepo()
         self.agent_runs = _InMemoryAgentRunRepo()
+        self.telegram = _InMemoryTelegramRepo()
 
     async def __aenter__(self) -> _FakeUnitOfWork:
         self._staged_users = dict(self._committed_users)

@@ -17,11 +17,13 @@ from app.application.services.dashboard_service import DashboardService
 from app.application.services.memory_service import MemoryService
 from app.application.services.reminder_service import ReminderService
 from app.application.services.task_service import TaskService
+from app.application.services.telegram_service import TelegramService
 from app.core.config import Settings
 from app.core.exceptions import PermissionDeniedError
 from app.core.security import decode_access_token
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
+from app.infrastructure.telegram.client import TelegramClient
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -97,6 +99,24 @@ def get_assistant_service(
 ) -> AssistantService:
     """Provide AssistantService instance."""
     return AssistantService(uow=uow, ai_provider=ai_provider)
+
+
+def get_telegram_client(request: Request) -> TelegramClient:
+    """Resolve the TelegramClient from application state."""
+    return cast("TelegramClient", request.app.state.telegram_client)
+
+
+def get_telegram_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    telegram_client: TelegramClient = Depends(get_telegram_client),
+    assistant_service: AssistantService = Depends(get_assistant_service),
+) -> TelegramService:
+    """Provide TelegramService instance."""
+    return TelegramService(
+        uow=uow,
+        telegram_client=telegram_client,
+        assistant_service=assistant_service,
+    )
 
 
 async def get_current_user(

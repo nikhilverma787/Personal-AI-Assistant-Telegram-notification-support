@@ -17,6 +17,11 @@ from app.core.logging import RequestContextMiddleware, configure_logging
 from app.infrastructure.ai.factory import create_ai_provider
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
+from app.infrastructure.telegram.client import (
+    NoopTelegramClient,
+    TelegramBotClient,
+    TelegramClient,
+)
 from app.mcp.server import build_authenticated_mcp_asgi, create_mcp_server
 
 logger = logging.getLogger("app.main")
@@ -39,9 +44,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with AsyncExitStack() as stack:
             ai_provider = create_ai_provider(resolved_settings)
             db_manager = DatabaseManager(resolved_settings)
+            bot_token = (
+                resolved_settings.telegram_bot_token.get_secret_value().strip()
+                if resolved_settings.telegram_bot_token
+                else ""
+            )
+            telegram_client: TelegramClient = (
+                TelegramBotClient(bot_token=bot_token) if bot_token else NoopTelegramClient()
+            )
             app.state.settings = resolved_settings
             app.state.ai_provider = ai_provider
             app.state.db_manager = db_manager
+            app.state.telegram_client = telegram_client
             if mcp_server is not None:
                 await stack.enter_async_context(mcp_server.session_manager.run())
             logger.info(
