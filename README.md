@@ -1,46 +1,62 @@
 # Personal AI Assistant
 
-Modular monolith built with Clean Architecture, FastAPI, PostgreSQL, LangGraph, MCP, React, TypeScript, and MobX.
+A production-oriented modular monolith built with **Clean Architecture**, **FastAPI**, **PostgreSQL**, **SQLAlchemy 2.x**, **Alembic**, **LangGraph**, **Official Python MCP SDK**, **Telegram Bot API**, **React**, **TypeScript**, **MobX**, and **Tailwind CSS**.
 
-## Current Status
+## Feature Walkthrough
 
-**Phase 1 — Project Foundation** is implemented:
-- Clean Architecture modular monolith directory layout (`backend/` and `frontend/`).
-- Centralised Pydantic configuration with secret redaction and startup validation.
-- Structured JSON logging with `X-Request-ID` correlation middleware.
-- Centralised `ApplicationError` exception hierarchy and FastAPI handlers.
-- Async SQLAlchemy 2.x PostgreSQL engine manager with `/health/live` and `/health/ready`.
-- React + TypeScript + Vite + Tailwind CSS + MobX frontend shell with typed API client.
-- Docker Compose configuration for local PostgreSQL (development and test databases) and backend service.
-- GitHub Actions CI pipeline for linting, formatting, type checking, unit/integration tests, and production builds.
+![Personal AI Assistant Feature Walkthrough](docs/walkthroughs/assets/feature-walkthrough.gif)
 
-## Local Setup
+- Full walkthrough guide & MP4 video: [docs/walkthroughs/feature-walkthrough.md](docs/walkthroughs/feature-walkthrough.md)
 
-### 1. Environment Variables
+## Architecture & Documentation
+
+- Architecture overview: [docs/architecture.md](docs/architecture.md)
+- Database schema & migrations: [docs/database.md](docs/database.md)
+- REST API contracts: [docs/api-contracts.md](docs/api-contracts.md)
+- LangGraph agent workflow: [docs/agent-workflows.md](docs/agent-workflows.md)
+- MCP server & tool contracts: [docs/mcp-tools.md](docs/mcp-tools.md)
+- Testing guide: [docs/testing.md](docs/testing.md)
+- Deployment & recovery: [docs/deployment.md](docs/deployment.md)
+
+### Phase Guides
+
+1. [Phase 1 — Project Foundation](docs/phases/phase-1-foundation.md)
+2. [Phase 2 — PostgreSQL and Domain Layer](docs/phases/phase-2-database-domain.md)
+3. [Phase 3 — AI Provider Integration](docs/phases/phase-3-ai-providers.md)
+4. [Phase 4 — LangGraph Agent and MCP](docs/phases/phase-4-agent-mcp.md)
+5. [Phase 5 — Telegram Integration](docs/phases/phase-5-telegram.md)
+6. [Phase 6 — Reminder Dispatch Worker](docs/phases/phase-6-reminder-dispatch.md)
+7. [Phase 7 — React Dashboard & Playwright E2E](docs/phases/phase-7-react-dashboard.md)
+8. [Phase 8 — Hardening & Deployment](docs/phases/phase-8-hardening-deployment.md)
+
+## Quick Start
+
+### 1. Environment Setup (`.env.example`)
 
 ```bash
 cp .env.example .env
 ```
 
-### 2. PostgreSQL via Docker Compose
+For offline local development without external API keys, set:
+
+```dotenv
+AI_PROVIDER=mock
+AI_MODEL=mock-model
+```
+
+To use Google Gemini or Groq, configure `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) or `AI_PROVIDER=groq` (with `GROQ_API_KEY`).
+
+### 2. PostgreSQL & Migrations
 
 ```bash
 docker compose -f deployment/docker-compose.yml up -d postgres
-```
-
-### 3. Backend
-
-```bash
 cd backend
 uv sync --python 3.12
+uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-Verify health endpoints:
-- `GET http://localhost:8000/health/live`
-- `GET http://localhost:8000/health/ready`
-
-### 4. Frontend
+### 3. Frontend
 
 ```bash
 cd frontend
@@ -48,21 +64,20 @@ npm install
 npm run dev
 ```
 
-## Verification Commands
-
-### Backend
+## Full Verification Commands
 
 ```bash
+# Backend static checks, unit tests, and MCP contract tests
 cd backend
-uv run ruff format --check app tests
-uv run ruff check app tests
+uv run ruff format --check app tests migrations
+uv run ruff check app tests migrations
 uv run mypy app tests
-uv run pytest tests/unit
-```
+uv run pytest -v tests/unit tests/contract
 
-### Frontend
+# Backend PostgreSQL integration tests (requires running PostgreSQL)
+RUN_POSTGRES_INTEGRATION=1 DATABASE_TEST_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test uv run pytest -v tests/integration
 
-```bash
+# Frontend checks, unit tests, and production build
 cd frontend
 npm run format:check
 npm run lint
