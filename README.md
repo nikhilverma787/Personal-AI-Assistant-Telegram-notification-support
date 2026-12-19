@@ -31,7 +31,38 @@ A production-oriented modular monolith built with **Clean Architecture**, **Fast
 
 ## Quick Start
 
-### 1. Environment Setup (`.env.example`)
+### Single Docker Command (Full Stack)
+
+Run PostgreSQL, Alembic migrations, FastAPI backend, React frontend, and the local reminder dispatch loop with one command:
+
+```bash
+cp .env.example .env   # Optional: add GEMINI_API_KEY / GROQ_API_KEY / TELEGRAM_BOT_TOKEN
+docker compose up --build
+```
+
+Then open:
+- **Web Dashboard**: `http://localhost:5173`
+- **Backend API & Docs**: `http://localhost:8000/docs`
+- **Health Check**: `http://localhost:8000/health/ready`
+- **MCP Endpoint**: `http://localhost:8000/mcp`
+
+### Connecting Telegram Bot for Chat & Reminder Notifications
+
+1. Open Telegram, chat with `@BotFather`, run `/newbot`, and copy the `TELEGRAM_BOT_TOKEN`.
+2. Generate random secrets for `TELEGRAM_WEBHOOK_SECRET` and `REMINDER_WORKER_SECRET` and set them in `.env` along with `TELEGRAM_BOT_TOKEN`.
+3. Expose port `8000` over HTTPS (for local testing, e.g. `cloudflared tunnel --url http://localhost:8000` or `ngrok http 8000`, or use your deployed Render URL in production).
+4. Register the webhook with Telegram:
+   ```bash
+   curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+     -H "Content-Type: application/json" \
+     -d '{"url": "https://<YOUR_PUBLIC_HTTPS_URL>/api/v1/telegram/webhook", "secret_token": "'"${TELEGRAM_WEBHOOK_SECRET}"'"}'
+   ```
+5. Sign in to the dashboard (`http://localhost:5173`), go to **Settings**, click **Generate Telegram link code**, and send `/link <CODE>` to your bot in Telegram.
+6. Any reminder scheduled in the **Reminders** page or via Assistant chat will now be claimed by PostgreSQL and delivered automatically to your Telegram chat!
+
+### Manual Local Development (Without Docker)
+
+#### 1. Environment Setup (`.env.example`)
 
 ```bash
 cp .env.example .env

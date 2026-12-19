@@ -26,8 +26,21 @@ services:
     container_name: pa-assistant-backend
     restart: unless-stopped
     env_file:
-      - ../.env
+      - path: ../.env
+        required: false
     environment:
+      APP_ENV: ${APP_ENV:-development}
+      SECRET_KEY: ${SECRET_KEY:-local_docker_dev_secret_key_change_me_32chars}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_MODEL: ${AI_MODEL:-mock-model}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-local_dev_telegram_secret}
+      REMINDER_WORKER_SECRET: ${REMINDER_WORKER_SECRET:-local_dev_worker_secret}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-local_dev_mcp_token}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-personal_ai}
     ports:
       - "8000:8000"
@@ -35,11 +48,41 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')\""]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: pa-assistant-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  reminder-scheduler:
+    image: curlimages/curl:8.12.1
+    container_name: pa-assistant-reminder-scheduler
+    restart: unless-stopped
+    environment:
+      REMINDER_WORKER_SECRET: ${REMINDER_WORKER_SECRET:-local_dev_worker_secret}
+    depends_on:
+      backend:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -fsS -X POST "http://backend:8000/internal/reminders/dispatch" \
+            -H "X-Reminder-Worker-Secret: $${REMINDER_WORKER_SECRET}" >/dev/null || true
+          sleep 30
+        done
 
 volumes:
   postgres_data:
