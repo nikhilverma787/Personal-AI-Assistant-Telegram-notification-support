@@ -80,6 +80,7 @@ class ReminderRepository(Protocol):
         reminder: Reminder,
         delivery: ReminderDelivery,
     ) -> bool: ...
+    async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int: ...
 
 
 class MemoryRepository(Protocol):

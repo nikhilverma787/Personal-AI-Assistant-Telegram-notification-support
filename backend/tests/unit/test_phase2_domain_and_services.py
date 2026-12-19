@@ -164,6 +164,9 @@ class _InMemoryReminderRepo:
     ) -> bool:
         return True
 
+    async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int:
+        return 0
+
 
 class _InMemoryMemoryRepo:
     def __init__(self, store: dict[uuid.UUID, Memory]) -> None:

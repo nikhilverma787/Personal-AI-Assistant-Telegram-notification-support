@@ -24,6 +24,7 @@ class _ClaimingFakeReminderRepo:
     def __init__(self, store: dict[uuid.UUID, Reminder]) -> None:
         self._store = store
         self._delivery_keys: set[str] = set()
+        self._attempt_counts: dict[uuid.UUID, int] = {}
 
     async def create(self, reminder: Reminder) -> Reminder:
         self._store[reminder.id] = reminder
@@ -84,8 +85,12 @@ class _ClaimingFakeReminderRepo:
         if delivery.idempotency_key in self._delivery_keys:
             return False
         self._delivery_keys.add(delivery.idempotency_key)
+        self._attempt_counts[reminder.id] = self._attempt_counts.get(reminder.id, 0) + 1
         self._store[reminder.id] = reminder
         return True
+
+    async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int:
+        return self._attempt_counts.get(reminder_id, 0)
 
 
 class _DispatchFakeUow(_FakeUnitOfWork):

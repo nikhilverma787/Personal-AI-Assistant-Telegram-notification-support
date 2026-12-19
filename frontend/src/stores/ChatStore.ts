@@ -174,6 +174,9 @@ export class ChatStore {
             created_at: new Date().toISOString(),
           },
         ];
+        if (res.status === "failed") {
+          this.errorMessage = res.response;
+        }
         this.isSending = false;
       });
     } catch (error) {

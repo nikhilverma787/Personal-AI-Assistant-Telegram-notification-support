@@ -14,10 +14,10 @@ from app.application.dto.telegram import (
     TelegramWebhookUpdate,
 )
 from app.application.interfaces.repositories import UnitOfWork
+from app.application.interfaces.telegram import TelegramClient
 from app.application.services.assistant_service import AssistantService
 from app.core.exceptions import TelegramDeliveryError
 from app.domain.conversations.entities import Channel
-from app.infrastructure.telegram.client import TelegramClient
 
 logger = logging.getLogger("app.telegram.service")
 

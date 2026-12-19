@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto.auth import UserDTO
 from app.application.interfaces.ai_provider import AIProvider
+from app.application.interfaces.telegram import TelegramClient
 from app.application.services.assistant_service import AssistantService
 from app.application.services.auth_service import AuthService
 from app.application.services.dashboard_service import DashboardService
@@ -20,11 +21,10 @@ from app.application.services.reminder_service import ReminderService
 from app.application.services.task_service import TaskService
 from app.application.services.telegram_service import TelegramService
 from app.core.config import Settings
-from app.core.exceptions import PermissionDeniedError
+from app.core.exceptions import PermissionDeniedError, ResourceNotFoundError
 from app.core.security import decode_access_token
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
-from app.infrastructure.telegram.client import TelegramClient
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -148,5 +148,5 @@ async def get_current_user(
     )
     try:
         return await auth_service.get_profile(user_id)
-    except Exception as exc:
+    except ResourceNotFoundError as exc:
         raise PermissionDeniedError("Authenticated user account is invalid.") from exc

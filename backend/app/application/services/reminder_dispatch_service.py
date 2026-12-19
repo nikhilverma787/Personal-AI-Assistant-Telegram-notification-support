@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel
 
 from app.application.interfaces.repositories import UnitOfWork
+from app.application.interfaces.telegram import TelegramClient
 from app.core.exceptions import TelegramDeliveryError
 from app.domain.reminders.entities import ReminderDelivery, ReminderStatus
-from app.infrastructure.telegram.client import TelegramClient
 
 logger = logging.getLogger("app.reminder_dispatch")
 
@@ -37,12 +37,14 @@ class DispatchRemindersService:
         batch_size: int = 50,
         lease_timeout_seconds: int = 300,
         retry_backoff_seconds: int = 60,
+        max_delivery_attempts: int = 5,
     ) -> None:
         self._uow = uow
         self._telegram_client = telegram_client
         self._batch_size = batch_size
         self._lease_timeout_seconds = lease_timeout_seconds
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._max_delivery_attempts = max_delivery_attempts
 
     async def dispatch_due(self, *, now: datetime | None = None) -> DispatchResultDTO:
         """Claim due reminders in a short transaction, send outside locks, and persist status."""
@@ -94,12 +96,17 @@ class DispatchRemindersService:
                     text=f"Reminder: {reminder.title}",
                 )
             except TelegramDeliveryError as exc:
-                is_retryable = bool(exc.details.get("retryable", True))
+                async with self._uow:
+                    prior_attempts = await self._uow.reminders.count_delivery_attempts(reminder.id)
+                attempt_number = prior_attempts + 1
+                is_retryable = bool(exc.details.get("retryable", True)) and (
+                    attempt_number < self._max_delivery_attempts
+                )
                 error_code = str(exc.details.get("error_code", exc.code))
                 if is_retryable:
                     reminder.status = ReminderStatus.RETRYABLE_FAILURE
                     reminder.scheduled_at = current_time + timedelta(
-                        seconds=self._retry_backoff_seconds
+                        seconds=self._retry_backoff_seconds * attempt_number
                     )
                     reminder.claimed_at = None
                     retryable_count += 1
@@ -118,6 +125,7 @@ class DispatchRemindersService:
                             reminder_id=reminder.id,
                             idempotency_key=f"rem-err:{reminder.id}:{uuid.uuid4()}",
                             status=delivery_status,
+                            attempt_count=attempt_number,
                             last_error_code=error_code,
                         ),
                     )

@@ -167,3 +167,10 @@ class SqlAlchemyReminderRepository:
 
         await self.update(reminder)
         return True
+
+    async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int:
+        """Count recorded delivery attempts for a reminder."""
+        stmt = select(func.count(ReminderDeliveryModel.id)).where(
+            ReminderDeliveryModel.reminder_id == reminder_id
+        )
+        return int((await self._session.scalar(stmt)) or 0)

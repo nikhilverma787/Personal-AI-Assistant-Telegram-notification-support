@@ -102,8 +102,8 @@ class SqlAlchemyConversationRepository:
                 MessageModel.conversation_id == conversation_id,
                 ConversationModel.user_id == user_id,
             )
-            .order_by(MessageModel.created_at.asc())
+            .order_by(MessageModel.created_at.desc())
             .limit(limit)
         )
         result = await self._session.scalars(stmt)
-        return [_msg_to_domain(row) for row in result.all()]
+        return [_msg_to_domain(row) for row in reversed(result.all())]

@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Protocol
 
 import httpx
 
+from app.application.interfaces.telegram import TelegramClient
 from app.core.exceptions import TelegramDeliveryError
 
 logger = logging.getLogger("app.telegram")
 
-
-class TelegramClient(Protocol):
-    """Abstraction for sending messages via Telegram Bot API."""
-
-    async def send_message(self, *, chat_id: int, text: str) -> None: ...
+__all__ = ["NoopTelegramClient", "TelegramBotClient", "TelegramClient"]
 
 
 class TelegramBotClient:
