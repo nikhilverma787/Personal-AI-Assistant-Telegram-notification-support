@@ -203,11 +203,12 @@ def test_settings_redaction_and_cors_parsing(test_settings: Settings) -> None:
 
 
 def test_startup_validation_rejects_weak_secret_in_production() -> None:
-    prod_settings = Settings(app_env="production")
+    prod_settings = Settings(_env_file=None, app_env="production")
     with pytest.raises(ValueError, match="SECRET_KEY"):
         validate_startup_config(prod_settings)
 
     valid_prod = Settings(
+        _env_file=None,
         app_env="production",
         secret_key=SecretStr("a-very-strong-random-production-secret-value-123"),
         cors_origins="https://assistant.example.com",

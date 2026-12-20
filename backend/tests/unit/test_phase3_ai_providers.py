@@ -75,6 +75,7 @@ def test_provider_switching_and_missing_key_validation() -> None:
     with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
         create_ai_provider(
             Settings(
+                _env_file=None,
                 app_env="test",
                 ai_provider="gemini",
                 ai_model="gemini-2.5-flash",
@@ -85,6 +86,7 @@ def test_provider_switching_and_missing_key_validation() -> None:
     with pytest.raises(ValidationError, match="GROQ_API_KEY"):
         create_ai_provider(
             Settings(
+                _env_file=None,
                 app_env="test",
                 ai_provider="groq",
                 ai_model="llama-3.3-70b-versatile",
