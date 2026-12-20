@@ -207,3 +207,20 @@ async def test_telegram_account_linking_dedup_and_agent_execution() -> None:
     async with uow:
         tasks = await uow.tasks.list_for_user(user_id)
     assert len(tasks) == 1
+
+    # 5. Bare /link without a code prompts usage instead of hitting assistant
+    bare_link = await tg_service.handle_webhook_update(
+        TelegramWebhookUpdate.model_validate(
+            {
+                "update_id": 4,
+                "message": {
+                    "message_id": 13,
+                    "chat": {"id": 555},
+                    "from": {"id": 777},
+                    "text": "/link",
+                },
+            }
+        )
+    )
+    assert bare_link.status == "link_failed"
+    assert "/link LINK-" in tg_client.sent_messages[-1][1]

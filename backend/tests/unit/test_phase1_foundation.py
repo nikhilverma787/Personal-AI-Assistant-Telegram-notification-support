@@ -192,6 +192,15 @@ def test_settings_redaction_and_cors_parsing(test_settings: Settings) -> None:
         "https://app.example.com",
     ]
 
+    json_origin_settings = Settings(
+        app_env="test",
+        cors_origins='["http://localhost:5173", "https://app.example.com"]',
+    )
+    assert json_origin_settings.cors_origins_list == [
+        "http://localhost:5173",
+        "https://app.example.com",
+    ]
+
 
 def test_startup_validation_rejects_weak_secret_in_production() -> None:
     prod_settings = Settings(app_env="production")

@@ -85,8 +85,15 @@ class TelegramService:
         chat_id = update.message.chat.id
         text = update.message.text.strip()
 
-        if text.startswith("/link "):
-            code = text.split(maxsplit=1)[1].strip()
+        if text == "/link" or text.startswith("/link "):
+            parts = text.split(maxsplit=1)
+            code = parts[1].strip() if len(parts) > 1 else ""
+            if not code:
+                await self._safe_send(
+                    chat_id=chat_id,
+                    text="Please provide your link code, e.g. `/link LINK-XXXXXXXX`.",
+                )
+                return TelegramWebhookResultDTO(status="link_failed")
             now = datetime.now(tz=UTC)
             async with self._uow:
                 linked_user_id = await self._uow.telegram.consume_link_code(code=code, now=now)

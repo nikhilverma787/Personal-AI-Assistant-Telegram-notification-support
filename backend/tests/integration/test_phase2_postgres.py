@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings
+from app.domain.conversations.entities import Channel, Message, MessageRole
 from app.domain.memory.entities import Memory
 from app.domain.reminders.entities import Reminder, ReminderDelivery
 from app.domain.tasks.entities import Task, TaskPriority, TaskStatus
@@ -220,6 +221,29 @@ async def test_alembic_upgrade_downgrade_and_repositories() -> None:
                 )
                 assert complete_resp.status_code == 200
                 assert complete_resp.json()["status"] == TaskStatus.COMPLETED.value
+
+        # Verify recent conversation message ordering (latest N in chronological order)
+        async with uow:
+            conv = await uow.conversations.get_or_create_for_channel(
+                user_id=alice_id,
+                channel=Channel.WEB,
+            )
+            base_ts = datetime.now(tz=UTC)
+            for idx in range(5):
+                await uow.conversations.add_message(
+                    Message(
+                        id=uuid.uuid4(),
+                        conversation_id=conv.id,
+                        role=MessageRole.USER,
+                        content=f"Message {idx}",
+                        created_at=base_ts + timedelta(seconds=idx),
+                    )
+                )
+            await uow.commit()
+
+        async with uow:
+            latest = await uow.conversations.list_messages(conv.id, alice_id, limit=2)
+            assert [m.content for m in latest] == ["Message 3", "Message 4"]
 
         # Verify PostgreSQL table existence directly
         async with db_manager.engine.connect() as conn:

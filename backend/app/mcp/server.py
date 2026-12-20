@@ -36,6 +36,12 @@ class _SlidingWindowRateLimiter:
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         cutoff = now - self._window_seconds
+        # Prune stale empty keys periodically to keep memory bounded
+        if len(self._buckets) > 1024:
+            stale_keys = [k for k, q in self._buckets.items() if not q or q[-1] < cutoff]
+            for stale_key in stale_keys:
+                del self._buckets[stale_key]
+
         bucket = self._buckets[key]
         while bucket and bucket[0] < cutoff:
             bucket.popleft()

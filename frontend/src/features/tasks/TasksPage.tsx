@@ -4,7 +4,11 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { StatusBadge } from "../../components/StatusBadge";
 import { useStores } from "../../hooks/useStores";
 import type { Task, TaskPriority, TaskStatus } from "../../types/domain";
-import { formatDateTimeInTimezone, toUtcIsoFromLocalInput } from "../../utils/datetime";
+import {
+  formatDateTimeInTimezone,
+  toLocalDateTimeInputValue,
+  toUtcIsoFromLocalInput,
+} from "../../utils/datetime";
 
 export const TasksPage = observer(function TasksPage() {
   const { taskStore, authStore } = useStores();
@@ -17,8 +21,10 @@ export const TasksPage = observer(function TasksPage() {
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [editPriority, setEditPriority] = useState<TaskPriority>("medium");
   const [editStatus, setEditStatus] = useState<TaskStatus>("pending");
+  const [editDueLocal, setEditDueLocal] = useState("");
 
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
@@ -46,8 +52,10 @@ export const TasksPage = observer(function TasksPage() {
   const startEdit = (task: Task) => {
     setEditingTask(task);
     setEditTitle(task.title);
+    setEditDescription(task.description);
     setEditPriority(task.priority);
     setEditStatus(task.status);
+    setEditDueLocal(task.due_at ? toLocalDateTimeInputValue(task.due_at) : "");
   };
 
   const handleUpdate = async (event: FormEvent) => {
@@ -55,8 +63,11 @@ export const TasksPage = observer(function TasksPage() {
     if (!editingTask) return;
     const ok = await taskStore.updateTask(editingTask.id, {
       title: editTitle,
+      description: editDescription,
       priority: editPriority,
       status: editStatus,
+      due_at: editDueLocal ? toUtcIsoFromLocalInput(editDueLocal) : null,
+      clear_due_at: !editDueLocal && Boolean(editingTask.due_at),
     });
     if (ok) {
       setEditingTask(null);
@@ -255,14 +266,14 @@ export const TasksPage = observer(function TasksPage() {
             >
               {editingTask?.id === task.id ? (
                 <form onSubmit={(e) => void handleUpdate(e)} className="space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-4">
                     <input
                       aria-label="Edit title"
                       type="text"
                       required
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-1"
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-2"
                     />
                     <select
                       aria-label="Edit priority"
@@ -286,6 +297,21 @@ export const TasksPage = observer(function TasksPage() {
                       <option value="completed">Completed</option>
                       <option value="cancelled">Cancelled</option>
                     </select>
+                    <input
+                      aria-label="Edit description"
+                      type="text"
+                      placeholder="Description"
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-2"
+                    />
+                    <input
+                      aria-label="Edit due date"
+                      type="datetime-local"
+                      value={editDueLocal}
+                      onChange={(e) => setEditDueLocal(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-2"
+                    />
                   </div>
                   <div className="flex justify-end gap-2">
                     <button

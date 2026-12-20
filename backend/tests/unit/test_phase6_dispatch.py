@@ -247,3 +247,51 @@ async def test_internal_dispatch_endpoint_requires_worker_secret() -> None:
             )
             assert allowed.status_code == 200
             assert allowed.json()["claimed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_dispatch_transitions_to_permanent_failure_after_max_attempts() -> None:
+    uow = _DispatchFakeUow()
+    uid = uuid.uuid4()
+    rem_id = uuid.uuid4()
+    now = datetime.now(tz=UTC)
+
+    async with uow:
+        await uow.users.create(
+            User(id=uid, email="maxretry@example.com", password_hash="h", telegram_id=101)
+        )
+        await uow.reminders.create(
+            Reminder(
+                id=rem_id,
+                user_id=uid,
+                title="Flaky Telegram",
+                scheduled_at=now - timedelta(minutes=1),
+            )
+        )
+        await uow.commit()
+
+    class _AlwaysTransientErrorClient:
+        async def send_message(self, *, chat_id: int, text: str) -> None:
+            raise TelegramDeliveryError(
+                "Temporary 503",
+                details={"retryable": True, "error_code": "telegram_http_503"},
+            )
+
+    svc = DispatchRemindersService(
+        uow=uow,
+        telegram_client=_AlwaysTransientErrorClient(),
+        retry_backoff_seconds=10,
+        max_delivery_attempts=2,
+    )
+
+    first = await svc.dispatch_due(now=now)
+    assert first.retryable_failures == 1
+    assert first.permanent_failures == 0
+
+    second = await svc.dispatch_due(now=now + timedelta(seconds=15))
+    assert second.retryable_failures == 0
+    assert second.permanent_failures == 1
+
+    async with uow:
+        rem = await uow.reminders.get_by_id_for_user(rem_id, uid)
+    assert rem is not None and rem.status == ReminderStatus.PERMANENT_FAILURE

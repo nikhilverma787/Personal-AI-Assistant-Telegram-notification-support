@@ -72,12 +72,12 @@ export class ApiClient {
         // Response body was not JSON; preserve status-based error.
       }
 
+      const loweredMessage = message.toLowerCase();
       if (
         !skipAuth &&
         (response.status === 401 ||
           (response.status === 403 &&
-            (message.toLowerCase().includes("token") ||
-              message.toLowerCase().includes("authentication"))))
+            (loweredMessage.includes("token") || loweredMessage.includes("auth"))))
       ) {
         this.unauthorizedHandler?.();
       }
