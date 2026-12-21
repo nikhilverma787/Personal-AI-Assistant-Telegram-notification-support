@@ -41,10 +41,23 @@ docker compose up --build
 ```
 
 Then open:
-- **Web Dashboard**: `http://localhost:5173`
+- **Web Dashboard**: `http://localhost:5173` (or `FRONTEND_PORT` from `.env`)
 - **Backend API & Docs**: `http://localhost:8000/docs`
 - **Health Check**: `http://localhost:8000/health/ready`
 - **MCP Endpoint**: `http://localhost:8000/mcp`
+
+#### Seed Demo Data (Development Only)
+
+Populate idempotent demo users, tasks, reminders, and preference memories:
+
+```bash
+cd backend
+DATABASE_URL="postgresql+asyncpg://postgres:postgres@127.0.0.1:${POSTGRES_PORT:-5432}/personal_ai" uv run python -m app.workers.seed
+```
+
+Demo accounts created:
+- Primary user: `nikhil@example.com` / `DemoPassword123!` (`Asia/Kolkata`)
+- Secondary user (for isolation testing): `alice@example.com` / `AlicePassword123!` (`UTC`)
 
 ### Connecting Telegram Bot for Chat & Reminder Notifications
 
