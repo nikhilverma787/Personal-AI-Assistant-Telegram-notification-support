@@ -183,7 +183,7 @@ class GeminiProvider:
                         {
                             "name": tool.name,
                             "description": tool.description,
-                            "parameters": tool.parameters_schema,
+                            "parameters": _sanitize_schema_for_gemini(tool.parameters_schema),
                         }
                         for tool in tools
                     ]
@@ -263,3 +263,63 @@ class GeminiProvider:
             model=model,
             latency_ms=latency_ms,
         )
+
+
+def _sanitize_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
+    """Convert Pydantic JSON Schema into Gemini OpenAPI-compatible parameter schema."""
+    defs = schema.get("$defs") or {}
+
+    def _resolve(node: Any) -> Any:
+        if not isinstance(node, dict):
+            return node
+
+        if "$ref" in node:
+            ref_name = str(node["$ref"]).rsplit("/", 1)[-1]
+            resolved = defs.get(ref_name, {})
+            merged = {**resolved, **{k: v for k, v in node.items() if k != "$ref"}}
+            return _resolve(merged)
+
+        if "anyOf" in node and isinstance(node["anyOf"], list):
+            non_null = [
+                opt
+                for opt in node["anyOf"]
+                if not (isinstance(opt, dict) and opt.get("type") == "null")
+            ]
+            chosen = non_null[0] if non_null else {"type": "string"}
+            resolved_choice = _resolve(chosen)
+            if isinstance(resolved_choice, dict):
+                result = dict(resolved_choice)
+                if "description" in node and "description" not in result:
+                    result["description"] = node["description"]
+                if len(non_null) < len(node["anyOf"]):
+                    result["nullable"] = True
+                return result
+            return resolved_choice
+
+        allowed_keys = (
+            "type",
+            "description",
+            "enum",
+            "properties",
+            "required",
+            "items",
+            "nullable",
+        )
+        cleaned: dict[str, Any] = {}
+        for key in allowed_keys:
+            if key not in node:
+                continue
+            val = node[key]
+            if key == "properties" and isinstance(val, dict):
+                cleaned["properties"] = {prop_k: _resolve(prop_v) for prop_k, prop_v in val.items()}
+            elif key == "items" and isinstance(val, dict):
+                cleaned["items"] = _resolve(val)
+            else:
+                cleaned[key] = val
+
+        if "type" not in cleaned and "properties" in cleaned:
+            cleaned["type"] = "object"
+        return cleaned
+
+    resolved_root = _resolve(schema)
+    return resolved_root if isinstance(resolved_root, dict) else {"type": "object"}

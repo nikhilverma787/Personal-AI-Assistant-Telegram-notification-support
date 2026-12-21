@@ -309,3 +309,18 @@ async def test_mock_ai_provider_scripting() -> None:
 
     second = await mock.generate([ChatMessage(role="user", content="Hello")])
     assert "Hello" in second.content
+
+
+def test_gemini_sanitizes_pydantic_tool_schemas() -> None:
+    from app.application.services.assistant_tools import get_agent_tool_definitions
+
+    payload = GeminiProvider._build_request_payload(
+        messages=[ChatMessage(role="user", content="hi")],
+        tools=get_agent_tool_definitions(),
+    )
+    decls = payload["tools"][0]["functionDeclarations"]
+    serialized = json.dumps(decls)
+    assert '"$defs"' not in serialized
+    assert '"$ref"' not in serialized
+    assert '"additionalProperties"' not in serialized
+    assert '"anyOf"' not in serialized
