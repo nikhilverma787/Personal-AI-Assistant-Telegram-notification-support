@@ -9,7 +9,15 @@ from app.core.exceptions import ValidationError
 
 SUPPORTED_MODELS: dict[str, dict[str, ModelCapabilities]] = {
     "gemini": {
+        "gemini-3.5-pro": ModelCapabilities(supports_tools=True, max_context_tokens=1_000_000),
+        "gemini-3.5-flash": ModelCapabilities(supports_tools=True, max_context_tokens=1_000_000),
+        "gemini-3.5-flash-lite": ModelCapabilities(
+            supports_tools=True, max_context_tokens=1_000_000
+        ),
         "gemini-2.5-flash": ModelCapabilities(supports_tools=True, max_context_tokens=1_000_000),
+        "gemini-2.5-flash-lite": ModelCapabilities(
+            supports_tools=True, max_context_tokens=1_000_000
+        ),
         "gemini-2.5-pro": ModelCapabilities(supports_tools=True, max_context_tokens=1_000_000),
         "gemini-2.0-flash": ModelCapabilities(supports_tools=True, max_context_tokens=1_000_000),
         "gemini-2.0-flash-lite": ModelCapabilities(

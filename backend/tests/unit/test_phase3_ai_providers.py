@@ -53,6 +53,15 @@ def test_provider_switching_and_missing_key_validation() -> None:
     assert provider_g.provider_name == "gemini"
     assert provider_g.default_model == "gemini-2.5-flash"
 
+    gemini_35_settings = Settings(
+        app_env="test",
+        ai_provider="gemini",
+        ai_model="gemini-3.5-flash-lite",
+        gemini_api_key=SecretStr("gem-key-123"),
+    )
+    provider_g35 = create_ai_provider(gemini_35_settings)
+    assert provider_g35.default_model == "gemini-3.5-flash-lite"
+
     groq_settings = Settings(
         app_env="test",
         ai_provider="groq",
