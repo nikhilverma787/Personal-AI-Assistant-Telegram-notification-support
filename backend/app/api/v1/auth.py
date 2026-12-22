@@ -64,3 +64,12 @@ async def create_telegram_link_code(
 ) -> TelegramLinkCodeDTO:
     """Generate a one-time code to link the user's Telegram account."""
     return await telegram_service.generate_link_code(current_user.id)
+
+
+@router.post("/telegram-link-sync", response_model=UserDTO)
+async def sync_telegram_link(
+    current_user: UserDTO = Depends(get_current_user),
+    telegram_service: TelegramService = Depends(get_telegram_service),
+) -> UserDTO:
+    """Sync pending /link <CODE> messages from Telegram getUpdates for local linking."""
+    return await telegram_service.sync_link_from_updates(current_user.id)

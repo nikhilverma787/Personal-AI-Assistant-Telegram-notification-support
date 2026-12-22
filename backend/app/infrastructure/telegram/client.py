@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 import httpx
 
@@ -106,6 +107,29 @@ class TelegramBotClient:
                 )
             return
 
+    async def fetch_updates(self) -> list[dict[str, Any]]:
+        """Fetch pending bot updates via getUpdates (used when no webhook is registered)."""
+        if not self._bot_token:
+            return []
+        url = f"{self._base_url}/bot{self._bot_token}/getUpdates"
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = await client.get(url)
+            if response.status_code != 200:
+                return []
+            payload = response.json()
+            result = payload.get("result")
+            return result if isinstance(result, list) else []
+        except Exception as exc:
+            logger.warning(
+                "Failed fetching Telegram updates",
+                extra={"exception_type": type(exc).__name__},
+            )
+            return []
+
 
 class NoopTelegramClient:
     """Fallback Telegram client when bot token is absent in local/test mode."""
@@ -119,3 +143,6 @@ class NoopTelegramClient:
             "Telegram message recorded in NoopTelegramClient",
             extra={"chat_id": chat_id, "length": len(text)},
         )
+
+    async def fetch_updates(self) -> list[dict[str, Any]]:
+        return []

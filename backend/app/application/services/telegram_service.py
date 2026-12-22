@@ -7,6 +7,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from app.application.dto.auth import UserDTO
 from app.application.dto.chat import ChatRequestInput
 from app.application.dto.telegram import (
     TelegramLinkCodeDTO,
@@ -16,7 +17,11 @@ from app.application.dto.telegram import (
 from app.application.interfaces.repositories import UnitOfWork
 from app.application.interfaces.telegram import TelegramClient
 from app.application.services.assistant_service import AssistantService
-from app.core.exceptions import TelegramDeliveryError
+from app.core.exceptions import (
+    ResourceNotFoundError,
+    TelegramDeliveryError,
+    ValidationError,
+)
 from app.domain.conversations.entities import Channel
 
 logger = logging.getLogger("app.telegram.service")
@@ -152,3 +157,38 @@ class TelegramService:
         )
         await self._safe_send(chat_id=chat_id, text=agent_result.response)
         return TelegramWebhookResultDTO(status="processed", detail=str(agent_result.agent_run_id))
+
+    async def sync_link_from_updates(self, user_id: uuid.UUID) -> UserDTO:
+        """Poll Telegram getUpdates for a valid /link command and link this user."""
+        async with self._uow:
+            user = await self._uow.users.get_by_id(user_id)
+            if user is None:
+                raise ResourceNotFoundError("User account not found.")
+
+        raw_updates = await self._telegram_client.fetch_updates()
+        for raw in raw_updates:
+            try:
+                parsed = TelegramWebhookUpdate.model_validate(raw)
+            except Exception:
+                continue
+            msg_text = (parsed.message.text or "").strip() if parsed.message else ""
+            if msg_text.startswith("/link "):
+                await self.handle_webhook_update(parsed)
+
+        async with self._uow:
+            refreshed = await self._uow.users.get_by_id(user_id)
+            if refreshed is None:
+                raise ResourceNotFoundError("User account not found.")
+            if refreshed.telegram_id is None:
+                raise ValidationError(
+                    "No matching /link code message found in Telegram yet. "
+                    "Send `/link <CODE>` to the bot in Telegram and try again."
+                )
+            return UserDTO(
+                id=refreshed.id,
+                email=refreshed.email,
+                display_name=refreshed.display_name,
+                telegram_id=refreshed.telegram_id,
+                timezone=refreshed.timezone,
+                created_at=refreshed.created_at,
+            )

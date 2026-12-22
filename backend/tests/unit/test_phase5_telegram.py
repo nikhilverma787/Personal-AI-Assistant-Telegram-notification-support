@@ -224,3 +224,43 @@ async def test_telegram_account_linking_dedup_and_agent_execution() -> None:
     )
     assert bare_link.status == "link_failed"
     assert "/link LINK-" in tg_client.sent_messages[-1][1]
+
+
+@pytest.mark.asyncio
+async def test_telegram_sync_link_from_updates() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = uuid.uuid4()
+    async with uow:
+        await uow.users.create(User(id=user_id, email="sync@example.com", password_hash="hash"))
+        await uow.commit()
+
+    class _PollingTelegramClient(NoopTelegramClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.updates: list[dict[str, object]] = []
+
+        async def fetch_updates(self) -> list[dict[str, object]]:
+            return self.updates
+
+    tg_client = _PollingTelegramClient()
+    tg_service = TelegramService(
+        uow=uow,
+        telegram_client=tg_client,
+        assistant_service=AssistantService(uow=uow, ai_provider=MockAIProvider()),
+    )
+
+    link_dto = await tg_service.generate_link_code(user_id)
+    tg_client.updates = [
+        {
+            "update_id": 900,
+            "message": {
+                "message_id": 1,
+                "chat": {"id": 8888},
+                "from": {"id": 8888},
+                "text": f"/link {link_dto.code}",
+            },
+        }
+    ]
+
+    updated_user = await tg_service.sync_link_from_updates(user_id)
+    assert updated_user.telegram_id == 8888

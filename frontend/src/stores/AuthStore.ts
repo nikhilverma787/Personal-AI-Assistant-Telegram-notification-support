@@ -156,6 +156,27 @@ export class AuthStore {
     }
   }
 
+  async syncTelegramLink(): Promise<boolean> {
+    this.isSubmitting = true;
+    this.errorMessage = null;
+    try {
+      const updated = await this.authApi.syncTelegramLink();
+      runInAction(() => {
+        this.user = updated;
+        this.telegramLinkCode = null;
+        this.isSubmitting = false;
+      });
+      return true;
+    } catch (error) {
+      runInAction(() => {
+        this.errorMessage =
+          error instanceof Error ? error.message : "Could not verify Telegram link yet.";
+        this.isSubmitting = false;
+      });
+      return false;
+    }
+  }
+
   logout(): void {
     this.token = null;
     this.user = null;

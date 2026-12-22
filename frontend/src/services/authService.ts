@@ -45,6 +45,12 @@ export class AuthService {
       method: "POST",
     });
   }
+
+  syncTelegramLink(): Promise<User> {
+    return this.client.request<User>("/api/v1/auth/telegram-link-sync", {
+      method: "POST",
+    });
+  }
 }
 
 export const authService = new AuthService();
