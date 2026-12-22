@@ -9,6 +9,7 @@ export const SettingsPage = observer(function SettingsPage() {
   const [displayName, setDisplayName] = useState(authStore.user?.display_name ?? "");
   const [timezone, setTimezone] = useState(authStore.user?.timezone ?? "UTC");
   const [profileSaved, setProfileSaved] = useState(false);
+  const [telegramLinkedMessage, setTelegramLinkedMessage] = useState<string | null>(null);
 
   const [memCategory, setMemCategory] = useState("preference");
   const [memContent, setMemContent] = useState("");
@@ -49,6 +50,17 @@ export const SettingsPage = observer(function SettingsPage() {
     }
   };
 
+  const handleSyncTelegram = async () => {
+    setProfileSaved(false);
+    setTelegramLinkedMessage(null);
+    const ok = await authStore.syncTelegramLink();
+    if (ok && authStore.user?.telegram_id) {
+      setTelegramLinkedMessage(
+        `Telegram account verified and linked (ID ${authStore.user.telegram_id}).`,
+      );
+    }
+  };
+
   return (
     <section aria-labelledby="settings-heading" className="space-y-6">
       <div>
@@ -70,12 +82,14 @@ export const SettingsPage = observer(function SettingsPage() {
         </div>
       ) : null}
 
-      {profileSaved || settingsStore.successMessage ? (
+      {profileSaved || telegramLinkedMessage || settingsStore.successMessage ? (
         <div
           role="status"
           className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"
         >
-          {profileSaved ? "Profile settings saved." : settingsStore.successMessage}
+          {profileSaved
+            ? "Profile settings saved."
+            : telegramLinkedMessage || settingsStore.successMessage}
         </div>
       ) : null}
 
@@ -148,7 +162,7 @@ export const SettingsPage = observer(function SettingsPage() {
             <button
               type="button"
               disabled={authStore.isSubmitting}
-              onClick={() => void authStore.syncTelegramLink()}
+              onClick={() => void handleSyncTelegram()}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
             >
               {authStore.isSubmitting ? "Checking..." : "Verify & Link Telegram"}
