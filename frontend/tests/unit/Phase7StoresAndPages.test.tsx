@@ -147,4 +147,73 @@ describe("MobX Stores and Phase 7 UI", () => {
     expect(utcFormatted).not.toEqual(istFormatted);
     expect(istFormatted).toMatch(/3:30|15:30/);
   });
+
+  it("RootStore resets all user-scoped stores when logging out", () => {
+    const rootStore = new RootStore();
+    rootStore.dashboardStore.summary = {
+      tasks_total: 4,
+      tasks_pending: 2,
+      tasks_in_progress: 1,
+      tasks_completed: 1,
+      reminders_scheduled: 1,
+      reminders_delivered: 3,
+      reminders_failed: 0,
+    };
+    rootStore.taskStore.tasks = [
+      {
+        id: "t1",
+        user_id: "u1",
+        title: "Sensitive task",
+        description: "",
+        status: "pending",
+        priority: "high",
+        due_at: null,
+        completed_at: null,
+        created_at: "2026-12-17T00:00:00Z",
+        updated_at: "2026-12-17T00:00:00Z",
+      },
+    ];
+    rootStore.chatStore.messages = [
+      {
+        id: "m1",
+        conversation_id: "c1",
+        role: "user",
+        content: "Secret prompt",
+        created_at: "2026-12-17T00:00:00Z",
+      },
+    ];
+    rootStore.agentActivityStore.runs = [
+      {
+        id: "r1",
+        conversation_id: "c1",
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
+        status: "completed",
+        started_at: "2026-12-17T00:00:00Z",
+        finished_at: "2026-12-17T00:00:01Z",
+        error_code: null,
+        tool_executions: [],
+      },
+    ];
+    rootStore.settingsStore.memories = [
+      {
+        id: "mem1",
+        user_id: "u1",
+        category: "preference",
+        content: "Prefers morning standups",
+        consent_metadata: { consented: true },
+        created_at: "2026-12-17T00:00:00Z",
+        updated_at: "2026-12-17T00:00:00Z",
+      },
+    ];
+
+    rootStore.authStore.logout();
+
+    expect(rootStore.dashboardStore.summary).toBeNull();
+    expect(rootStore.taskStore.tasks).toEqual([]);
+    expect(rootStore.reminderStore.reminders).toEqual([]);
+    expect(rootStore.chatStore.messages).toEqual([]);
+    expect(rootStore.agentActivityStore.runs).toEqual([]);
+    expect(rootStore.settingsStore.memories).toEqual([]);
+  });
 });

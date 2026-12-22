@@ -435,6 +435,7 @@ class AgentWorkflowNodes:
             }
 
         # Compose deterministic grounded summary or ask AIProvider to summarise verified JSON
+        user_tz = state.get("user_timezone", "UTC")
         summary_msg = ChatMessage(
             role="user",
             content=(
@@ -447,7 +448,10 @@ class AgentWorkflowNodes:
                 messages=[
                     ChatMessage(
                         role="system",
-                        content="Summarise verified tool results accurately and concisely.",
+                        content=(
+                            "Summarise verified tool results accurately and concisely. "
+                            f"Display all dates and times in the user's timezone ({user_tz})."
+                        ),
                     ),
                     summary_msg,
                 ],

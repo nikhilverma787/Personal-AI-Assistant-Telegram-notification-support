@@ -34,4 +34,11 @@ export class AgentActivityStore {
       });
     }
   }
+
+  reset(): void {
+    this.activeToken += 1;
+    this.runs = [];
+    this.isLoading = false;
+    this.errorMessage = null;
+  }
 }

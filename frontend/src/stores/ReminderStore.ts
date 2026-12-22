@@ -116,4 +116,13 @@ export class ReminderStore {
       return false;
     }
   }
+
+  reset(): void {
+    this.activeToken += 1;
+    this.reminders = [];
+    this.isLoading = false;
+    this.isSubmitting = false;
+    this.errorMessage = null;
+    this.successMessage = null;
+  }
 }

@@ -48,5 +48,17 @@ export class RootStore {
     apiClient.setUnauthorizedHandler(() => {
       this.authStore.logout();
     });
+    this.authStore.setOnLogout(() => {
+      this.resetUserStores();
+    });
+  }
+
+  resetUserStores(): void {
+    this.dashboardStore.reset();
+    this.taskStore.reset();
+    this.reminderStore.reset();
+    this.chatStore.reset();
+    this.agentActivityStore.reset();
+    this.settingsStore.reset();
   }
 }

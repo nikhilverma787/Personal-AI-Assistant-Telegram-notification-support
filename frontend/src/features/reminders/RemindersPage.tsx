@@ -32,9 +32,18 @@ export const RemindersPage = observer(function RemindersPage() {
       setFormError("Scheduled date and time are required.");
       return;
     }
+    let scheduledUtcIso: string;
+    try {
+      scheduledUtcIso = toUtcIsoFromLocalInput(scheduledLocal);
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : "Please provide a valid date and time.",
+      );
+      return;
+    }
     const ok = await reminderStore.createReminder({
       title,
-      scheduled_at: toUtcIsoFromLocalInput(scheduledLocal),
+      scheduled_at: scheduledUtcIso,
     });
     if (ok) {
       setTitle("");
@@ -42,11 +51,27 @@ export const RemindersPage = observer(function RemindersPage() {
     }
   };
 
+  const applyQuickOffset = (minutesFromNow: number) => {
+    setFormError(null);
+    const target = new Date(Date.now() + minutesFromNow * 60_000).toISOString();
+    setScheduledLocal(toLocalDateTimeInputValue(target));
+  };
+
   const handleSaveEdit = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing || !editScheduledLocal) return;
+    setFormError(null);
+    let scheduledUtcIso: string;
+    try {
+      scheduledUtcIso = toUtcIsoFromLocalInput(editScheduledLocal);
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : "Please provide a valid date and time.",
+      );
+      return;
+    }
     const ok = await reminderStore.updateReminder(editing.id, {
-      scheduled_at: toUtcIsoFromLocalInput(editScheduledLocal),
+      scheduled_at: scheduledUtcIso,
     });
     if (ok) {
       setEditing(null);
@@ -128,6 +153,22 @@ export const RemindersPage = observer(function RemindersPage() {
             onChange={(e) => setScheduledLocal(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
           />
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {[
+              { label: "+2 min", mins: 2 },
+              { label: "+15 min", mins: 15 },
+              { label: "+1 hr", mins: 60 },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => applyQuickOffset(preset.mins)}
+                className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex items-end">
           <button

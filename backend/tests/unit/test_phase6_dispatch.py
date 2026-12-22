@@ -9,11 +9,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
-from app.application.services.reminder_dispatch_service import DispatchRemindersService
+from app.application.services.reminder_dispatch_service import (
+    DispatchRemindersService,
+    format_reminder_telegram_text,
+)
 from app.core.config import Settings
 from app.core.dependencies import get_dispatch_reminders_service
 from app.core.exceptions import TelegramDeliveryError
 from app.domain.reminders.entities import Reminder, ReminderDelivery, ReminderStatus
+from app.domain.tasks.entities import Task
 from app.domain.users.entities import User
 from app.infrastructure.telegram.client import NoopTelegramClient
 from app.main import create_app
@@ -301,3 +305,71 @@ async def test_dispatch_transitions_to_permanent_failure_after_max_attempts() ->
     async with uow:
         rem = await uow.reminders.get_by_id_for_user(rem_id, uid)
     assert rem is not None and rem.status == ReminderStatus.PERMANENT_FAILURE
+
+
+def test_format_reminder_telegram_text_converts_timezone_and_handles_invalid_tz() -> None:
+    scheduled = datetime(2026, 12, 17, 9, 13, tzinfo=UTC)
+    reminder = Reminder(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        title="Check Telegram notification",
+        scheduled_at=scheduled,
+    )
+
+    ist_text = format_reminder_telegram_text(
+        reminder=reminder,
+        user_timezone="Asia/Kolkata",
+        linked_task_title="Verify deployment",
+    )
+    assert "⏰ Reminder: Check Telegram notification" in ist_text
+    assert "02:43 PM (Asia/Kolkata)" in ist_text
+    assert "📌 Task: Verify deployment" in ist_text
+
+    fallback_text = format_reminder_telegram_text(
+        reminder=reminder,
+        user_timezone="Invalid/Zone",
+    )
+    assert "09:13 AM (UTC)" in fallback_text
+    assert "📌 Task:" not in fallback_text
+
+
+@pytest.mark.asyncio
+async def test_dispatch_includes_user_timezone_and_linked_task_title_in_telegram() -> None:
+    uow = _DispatchFakeUow()
+    uid = uuid.uuid4()
+    tid = uuid.uuid4()
+    scheduled = datetime(2026, 12, 17, 9, 13, tzinfo=UTC)
+
+    async with uow:
+        await uow.users.create(
+            User(
+                id=uid,
+                email="ist@example.com",
+                password_hash="h",
+                timezone="Asia/Kolkata",
+                telegram_id=8888,
+            )
+        )
+        await uow.tasks.create(Task(id=tid, user_id=uid, title="Send mail to HR"))
+        await uow.reminders.create(
+            Reminder(
+                id=uuid.uuid4(),
+                user_id=uid,
+                task_id=tid,
+                title="Send mail to HR",
+                scheduled_at=scheduled,
+            )
+        )
+        await uow.commit()
+
+    tg = NoopTelegramClient()
+    svc = DispatchRemindersService(uow=uow, telegram_client=tg)
+    res = await svc.dispatch_due(now=scheduled + timedelta(seconds=5))
+
+    assert res.delivered == 1
+    assert len(tg.sent_messages) == 1
+    chat_id, body = tg.sent_messages[0]
+    assert chat_id == 8888
+    assert "⏰ Reminder: Send mail to HR" in body
+    assert "02:43 PM (Asia/Kolkata)" in body
+    assert "📌 Task: Send mail to HR" in body

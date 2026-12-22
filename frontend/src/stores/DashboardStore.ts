@@ -43,4 +43,11 @@ export class DashboardStore {
       });
     }
   }
+
+  reset(): void {
+    this.activeToken += 1;
+    this.summary = null;
+    this.isLoading = false;
+    this.errorMessage = null;
+  }
 }

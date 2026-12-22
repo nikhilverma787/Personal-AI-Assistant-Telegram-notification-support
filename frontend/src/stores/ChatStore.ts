@@ -198,4 +198,18 @@ export class ChatStore {
       // Non-blocking refresh
     }
   }
+
+  reset(): void {
+    this.activeHistoryToken += 1;
+    this.conversations = [];
+    this.activeConversationId = null;
+    this.messages = [];
+    this.lastToolExecutions = [];
+    this.awaitingConfirmation = false;
+    this.confirmationPrompt = null;
+    this.pendingToolCalls = [];
+    this.isLoadingHistory = false;
+    this.isSending = false;
+    this.errorMessage = null;
+  }
 }

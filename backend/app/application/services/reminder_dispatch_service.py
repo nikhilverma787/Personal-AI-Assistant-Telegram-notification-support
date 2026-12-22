@@ -5,15 +5,42 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel
 
 from app.application.interfaces.repositories import UnitOfWork
 from app.application.interfaces.telegram import TelegramClient
 from app.core.exceptions import TelegramDeliveryError
-from app.domain.reminders.entities import ReminderDelivery, ReminderStatus
+from app.domain.reminders.entities import Reminder, ReminderDelivery, ReminderStatus
 
 logger = logging.getLogger("app.reminder_dispatch")
+
+
+def format_reminder_telegram_text(
+    *,
+    reminder: Reminder,
+    user_timezone: str = "UTC",
+    linked_task_title: str | None = None,
+) -> str:
+    """Format a clear plain-text Telegram reminder notification in the user's timezone."""
+    try:
+        tz = ZoneInfo(user_timezone)
+        tz_label = user_timezone
+    except ZoneInfoNotFoundError:
+        tz = ZoneInfo("UTC")
+        tz_label = "UTC"
+
+    local_scheduled = reminder.scheduled_at.astimezone(tz)
+    formatted_time = local_scheduled.strftime("%a, %b %d, %Y at %I:%M %p")
+    lines = [
+        f"⏰ Reminder: {reminder.title}",
+        "",
+        f"🕒 Scheduled: {formatted_time} ({tz_label})",
+    ]
+    if linked_task_title:
+        lines.append(f"📌 Task: {linked_task_title}")
+    return "\n".join(lines)
 
 
 class DispatchResultDTO(BaseModel):
@@ -68,8 +95,16 @@ class DispatchRemindersService:
         skipped_count = 0
 
         for reminder in claimed:
+            linked_task_title: str | None = None
             async with self._uow:
                 user = await self._uow.users.get_by_id(reminder.user_id)
+                if reminder.task_id is not None:
+                    linked_task = await self._uow.tasks.get_by_id_for_user(
+                        reminder.task_id,
+                        reminder.user_id,
+                    )
+                    if linked_task is not None:
+                        linked_task_title = linked_task.title
 
             if user is None or user.telegram_id is None:
                 reminder.status = ReminderStatus.PERMANENT_FAILURE
@@ -90,10 +125,15 @@ class DispatchRemindersService:
                 continue
 
             delivered_key = f"rem-delivered:{reminder.id}:{int(reminder.scheduled_at.timestamp())}"
+            notification_text = format_reminder_telegram_text(
+                reminder=reminder,
+                user_timezone=user.timezone,
+                linked_task_title=linked_task_title,
+            )
             try:
                 await self._telegram_client.send_message(
                     chat_id=user.telegram_id,
-                    text=f"Reminder: {reminder.title}",
+                    text=notification_text,
                 )
             except TelegramDeliveryError as exc:
                 async with self._uow:

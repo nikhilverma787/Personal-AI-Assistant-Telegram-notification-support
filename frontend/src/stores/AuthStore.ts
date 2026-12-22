@@ -32,10 +32,19 @@ export class AuthStore {
   errorMessage: string | null = null;
   telegramLinkCode: TelegramLinkCode | null = null;
   private readonly authApi: AuthService;
+  private onLogoutCallback?: () => void;
 
   constructor(authApi: AuthService = authService) {
     this.authApi = authApi;
-    makeAutoObservable(this, {}, { autoBind: true });
+    makeAutoObservable<AuthStore, "authApi" | "onLogoutCallback">(
+      this,
+      { authApi: false, onLogoutCallback: false, setOnLogout: false },
+      { autoBind: true },
+    );
+  }
+
+  setOnLogout(callback: () => void): void {
+    this.onLogoutCallback = callback;
   }
 
   get isAuthenticated(): boolean {
@@ -181,6 +190,8 @@ export class AuthStore {
     this.token = null;
     this.user = null;
     this.telegramLinkCode = null;
+    this.errorMessage = null;
     writeStoredToken(null);
+    this.onLogoutCallback?.();
   }
 }

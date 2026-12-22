@@ -126,6 +126,12 @@ export const DashboardPage = observer(function DashboardPage() {
             <p className="mt-1 text-xs text-slate-500">
               {summary.reminders_delivered} delivered · {summary.reminders_failed} failed
             </p>
+            <Link
+              to="/reminders"
+              className="mt-1 inline-block text-xs font-medium text-slate-700 underline"
+            >
+              Manage reminders
+            </Link>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">

@@ -79,4 +79,12 @@ export class SettingsStore {
       });
     }
   }
+
+  reset(): void {
+    this.memories = [];
+    this.isLoading = false;
+    this.isSaving = false;
+    this.errorMessage = null;
+    this.successMessage = null;
+  }
 }

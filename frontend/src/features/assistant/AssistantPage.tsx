@@ -1,16 +1,27 @@
 import { observer } from "mobx-react-lite";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { StatusBadge } from "../../components/StatusBadge";
 import { useStores } from "../../hooks/useStores";
 import { formatDateTimeInTimezone } from "../../utils/datetime";
 
+const QUICK_PROMPTS = [
+  "List my tasks",
+  "Show my reminders",
+  "Remind me in 5 minutes to stretch",
+];
+
 export const AssistantPage = observer(function AssistantPage() {
   const { chatStore, authStore } = useStores();
   const [draft, setDraft] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void chatStore.loadConversations();
   }, [chatStore]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, [chatStore.messages.length, chatStore.isSending]);
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
@@ -97,7 +108,23 @@ export const AssistantPage = observer(function AssistantPage() {
         <div className="my-4 flex-1 space-y-3 overflow-y-auto">
           {chatStore.messages.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-              Ask the assistant to list tasks, create reminders, or manage your schedule.
+              <p>
+                Ask the assistant to list tasks, create reminders, or manage your
+                schedule.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {QUICK_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={chatStore.isSending}
+                    onClick={() => void chatStore.sendMessage(prompt)}
+                    className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             chatStore.messages.map((msg) => (
@@ -117,6 +144,14 @@ export const AssistantPage = observer(function AssistantPage() {
               </div>
             ))
           )}
+          {chatStore.isSending ? (
+            <div className="flex justify-start" aria-live="polite">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-500">
+                Assistant is thinking...
+              </div>
+            </div>
+          ) : null}
+          <div ref={messagesEndRef} />
         </div>
 
         {chatStore.awaitingConfirmation ? (

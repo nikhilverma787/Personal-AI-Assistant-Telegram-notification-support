@@ -183,4 +183,16 @@ export class TaskStore {
       return false;
     }
   }
+
+  reset(): void {
+    this.activeToken += 1;
+    this.tasks = [];
+    this.statusFilter = "all";
+    this.priorityFilter = "all";
+    this.searchQuery = "";
+    this.isLoading = false;
+    this.isSubmitting = false;
+    this.errorMessage = null;
+    this.successMessage = null;
+  }
 }

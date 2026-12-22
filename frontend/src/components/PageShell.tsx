@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import type { ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useStores } from "../hooks/useStores";
 
 interface PageShellProps {
@@ -27,16 +27,32 @@ export const PageShell = observer(function PageShell({ children }: PageShellProp
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-sm font-semibold text-white">
               PA
             </span>
             <div>
-              <h1 className="text-sm font-semibold text-slate-900">
-                Personal AI Assistant
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-sm font-semibold text-slate-900">
+                  Personal AI Assistant
+                </h1>
+                {authStore.user ? (
+                  authStore.user.telegram_id !== null ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                      Telegram linked
+                    </span>
+                  ) : (
+                    <Link
+                      to="/settings"
+                      className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+                    >
+                      Link Telegram
+                    </Link>
+                  )
+                ) : null}
+              </div>
               <p className="text-xs text-slate-500">
                 {authStore.user
                   ? `${authStore.user.display_name || authStore.user.email} · ${authStore.userTimezone}`
