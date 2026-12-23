@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,12 @@ class SqlAlchemyTelegramRepository:
         )
         inserted = await self._session.scalar(stmt)
         return inserted is not None
+
+    async def get_last_processed_update_id(self) -> int | None:
+        """Return the highest processed Telegram update_id for incremental polling."""
+        stmt = select(func.max(TelegramUpdateModel.update_id))
+        result = await self._session.scalar(stmt)
+        return int(result) if result is not None else None
 
     async def create_link_code(
         self, *, code: str, user_id: uuid.UUID, expires_at: datetime

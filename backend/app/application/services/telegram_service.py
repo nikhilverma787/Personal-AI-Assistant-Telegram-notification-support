@@ -11,6 +11,7 @@ from app.application.dto.auth import UserDTO
 from app.application.dto.chat import ChatRequestInput
 from app.application.dto.telegram import (
     TelegramLinkCodeDTO,
+    TelegramPollResultDTO,
     TelegramWebhookResultDTO,
     TelegramWebhookUpdate,
 )
@@ -164,16 +165,20 @@ class TelegramService:
             user = await self._uow.users.get_by_id(user_id)
             if user is None:
                 raise ResourceNotFoundError("User account not found.")
+            last_id = await self._uow.telegram.get_last_processed_update_id()
 
-        raw_updates = await self._telegram_client.fetch_updates()
-        for raw in raw_updates:
-            try:
-                parsed = TelegramWebhookUpdate.model_validate(raw)
-            except Exception:
-                continue
-            msg_text = (parsed.message.text or "").strip() if parsed.message else ""
-            if msg_text.startswith("/link "):
-                await self.handle_webhook_update(parsed)
+        if user.telegram_id is None:
+            raw_updates = await self._telegram_client.fetch_updates(
+                offset=(last_id + 1) if last_id is not None else None
+            )
+            for raw in raw_updates:
+                try:
+                    parsed = TelegramWebhookUpdate.model_validate(raw)
+                except Exception:
+                    continue
+                msg_text = (parsed.message.text or "").strip() if parsed.message else ""
+                if msg_text.startswith("/link "):
+                    await self.handle_webhook_update(parsed)
 
         async with self._uow:
             refreshed = await self._uow.users.get_by_id(user_id)
@@ -192,3 +197,36 @@ class TelegramService:
                 timezone=refreshed.timezone,
                 created_at=refreshed.created_at,
             )
+
+    async def poll_updates_once(self) -> TelegramPollResultDTO:
+        """Poll pending Telegram updates incrementally and route two-way messages."""
+        async with self._uow:
+            last_id = await self._uow.telegram.get_last_processed_update_id()
+
+        raw_updates = await self._telegram_client.fetch_updates(
+            offset=(last_id + 1) if last_id is not None else None,
+        )
+        processed = 0
+        duplicates = 0
+        ignored = 0
+
+        for raw in raw_updates:
+            try:
+                parsed = TelegramWebhookUpdate.model_validate(raw)
+            except Exception:
+                ignored += 1
+                continue
+            outcome = await self.handle_webhook_update(parsed)
+            if outcome.status == "duplicate_ignored":
+                duplicates += 1
+            elif outcome.status == "ignored":
+                ignored += 1
+            else:
+                processed += 1
+
+        return TelegramPollResultDTO(
+            fetched=len(raw_updates),
+            processed=processed,
+            duplicates=duplicates,
+            ignored=ignored,
+        )

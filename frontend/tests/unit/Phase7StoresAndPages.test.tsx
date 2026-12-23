@@ -2,10 +2,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { StoreProvider } from "../../src/app/StoreContext";
+import { PageShell } from "../../src/components/PageShell";
+import { AgentActivityPage } from "../../src/features/activity/AgentActivityPage";
 import { RemindersPage } from "../../src/features/reminders/RemindersPage";
-import type { ChatService } from "../../src/services/chatService";
+import type { AgentActivityService, ChatService } from "../../src/services/chatService";
 import type { ReminderService } from "../../src/services/reminderService";
 import type { TaskService } from "../../src/services/taskService";
+import { AgentActivityStore } from "../../src/stores/AgentActivityStore";
 import { ChatStore } from "../../src/stores/ChatStore";
 import { ReminderStore } from "../../src/stores/ReminderStore";
 import { RootStore } from "../../src/stores/RootStore";
@@ -215,5 +218,58 @@ describe("MobX Stores and Phase 7 UI", () => {
     expect(rootStore.chatStore.messages).toEqual([]);
     expect(rootStore.agentActivityStore.runs).toEqual([]);
     expect(rootStore.settingsStore.memories).toEqual([]);
+  });
+
+  it("PageShell renders sidebar navigation and AgentActivityPage shows token budget", async () => {
+    const runItem = {
+      id: "run-1",
+      conversation_id: "c1",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      status: "completed",
+      started_at: "2026-12-17T09:00:00Z",
+      finished_at: "2026-12-17T09:00:02Z",
+      error_code: null,
+      input_tokens: 90,
+      output_tokens: 30,
+      total_tokens: 120,
+      token_budget: 12000,
+      tool_executions: [],
+    };
+    const rootStore = new RootStore({
+      agentActivityStore: new AgentActivityStore({
+        listAgentRuns: vi.fn().mockResolvedValue([runItem]),
+      } as unknown as AgentActivityService),
+    });
+    rootStore.authStore.token = "tok";
+    rootStore.authStore.user = {
+      id: "u1",
+      email: "user@example.com",
+      display_name: "Nikhil",
+      telegram_id: 12345,
+      timezone: "Asia/Kolkata",
+      created_at: "2026-12-17T00:00:00Z",
+    };
+
+    render(
+      <StoreProvider store={rootStore}>
+        <MemoryRouter initialEntries={["/activity"]}>
+          <PageShell>
+            <AgentActivityPage />
+          </PageShell>
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: /primary navigation/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/telegram linked/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("run-token-usage")).toHaveTextContent(
+        "120 / 12,000 tokens",
+      );
+    });
   });
 });

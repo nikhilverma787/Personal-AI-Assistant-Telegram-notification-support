@@ -199,7 +199,9 @@ async def test_dispatch_classifies_retryable_permanent_and_missing_telegram_link
                 details={"retryable": False, "error_code": "telegram_http_403"},
             )
 
-        async def fetch_updates(self) -> list[dict[str, object]]:
+        async def fetch_updates(
+            self, *, offset: int | None = None, timeout: int = 0
+        ) -> list[dict[str, object]]:
             return []
 
     svc = DispatchRemindersService(
@@ -284,7 +286,9 @@ async def test_dispatch_transitions_to_permanent_failure_after_max_attempts() ->
                 details={"retryable": True, "error_code": "telegram_http_503"},
             )
 
-        async def fetch_updates(self) -> list[dict[str, object]]:
+        async def fetch_updates(
+            self, *, offset: int | None = None, timeout: int = 0
+        ) -> list[dict[str, object]]:
             return []
 
     svc = DispatchRemindersService(

@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from app.domain.exceptions import DomainValidationError
 
@@ -34,6 +35,7 @@ class Conversation:
     user_id: uuid.UUID
     channel: Channel
     title: str = ""
+    pending_confirmation: list[dict[str, Any]] | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
 
 
@@ -65,6 +67,10 @@ class AgentRun:
     started_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
     finished_at: datetime | None = None
     error_code: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    token_budget: int = 12000
 
 
 @dataclass(slots=True)

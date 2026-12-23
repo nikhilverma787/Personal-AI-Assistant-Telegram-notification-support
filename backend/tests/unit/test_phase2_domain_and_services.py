@@ -206,12 +206,21 @@ class _InMemoryConversationRepo:
         user_id: uuid.UUID,
         channel: Channel,
         conversation_id: uuid.UUID | None = None,
+        reuse_channel_thread: bool = False,
     ) -> Conversation:
         return Conversation(id=uuid.uuid4(), user_id=user_id, channel=channel)
 
     async def get_by_id_for_user(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
     ) -> Conversation | None:
+        return None
+
+    async def set_pending_confirmation(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        pending_calls: list[dict[str, object]] | None,
+    ) -> None:
         return None
 
     async def list_for_user(self, user_id: uuid.UUID, *, limit: int = 50) -> Sequence[Conversation]:
@@ -257,6 +266,9 @@ class _InMemoryTelegramRepo:
             return False
         self.updates.add(update_id)
         return True
+
+    async def get_last_processed_update_id(self) -> int | None:
+        return max(self.updates) if self.updates else None
 
     async def create_link_code(
         self, *, code: str, user_id: uuid.UUID, expires_at: datetime

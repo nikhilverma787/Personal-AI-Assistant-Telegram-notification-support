@@ -18,6 +18,9 @@ def _conv_to_domain(model: ConversationModel) -> Conversation:
         user_id=model.user_id,
         channel=Channel(model.channel),
         title=model.title,
+        pending_confirmation=list(model.pending_confirmation)
+        if model.pending_confirmation
+        else None,
         created_at=model.created_at,
     )
 
@@ -44,11 +47,26 @@ class SqlAlchemyConversationRepository:
         user_id: uuid.UUID,
         channel: Channel,
         conversation_id: uuid.UUID | None = None,
+        reuse_channel_thread: bool = False,
     ) -> Conversation:
         if conversation_id is not None:
             existing = await self.get_by_id_for_user(conversation_id, user_id)
             if existing is not None:
                 return existing
+
+        if reuse_channel_thread:
+            stmt = (
+                select(ConversationModel)
+                .where(
+                    ConversationModel.user_id == user_id,
+                    ConversationModel.channel == channel.value,
+                )
+                .order_by(ConversationModel.created_at.desc())
+                .limit(1)
+            )
+            latest = await self._session.scalar(stmt)
+            if latest is not None:
+                return _conv_to_domain(latest)
 
         model = ConversationModel(
             id=uuid.uuid4(),
@@ -59,6 +77,22 @@ class SqlAlchemyConversationRepository:
         self._session.add(model)
         await self._session.flush()
         return _conv_to_domain(model)
+
+    async def set_pending_confirmation(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        pending_calls: list[dict[str, object]] | None,
+    ) -> None:
+        stmt = select(ConversationModel).where(
+            ConversationModel.id == conversation_id,
+            ConversationModel.user_id == user_id,
+        )
+        model = await self._session.scalar(stmt)
+        if model is None:
+            return
+        model.pending_confirmation = list(pending_calls) if pending_calls else None
+        await self._session.flush()
 
     async def get_by_id_for_user(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID

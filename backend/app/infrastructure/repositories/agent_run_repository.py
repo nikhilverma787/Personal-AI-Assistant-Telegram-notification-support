@@ -23,6 +23,10 @@ def _run_to_domain(model: AgentRunModel) -> AgentRun:
         started_at=model.started_at,
         finished_at=model.finished_at,
         error_code=model.error_code,
+        input_tokens=model.input_tokens,
+        output_tokens=model.output_tokens,
+        total_tokens=model.total_tokens,
+        token_budget=model.token_budget,
     )
 
 
@@ -55,6 +59,10 @@ class SqlAlchemyAgentRunRepository:
             started_at=run.started_at,
             finished_at=run.finished_at,
             error_code=run.error_code,
+            input_tokens=run.input_tokens,
+            output_tokens=run.output_tokens,
+            total_tokens=run.total_tokens,
+            token_budget=run.token_budget,
         )
         self._session.add(model)
         await self._session.flush()
@@ -71,6 +79,10 @@ class SqlAlchemyAgentRunRepository:
         model.status = run.status
         model.finished_at = run.finished_at
         model.error_code = run.error_code
+        model.input_tokens = run.input_tokens
+        model.output_tokens = run.output_tokens
+        model.total_tokens = run.total_tokens
+        model.token_budget = run.token_budget
         await self._session.flush()
         return _run_to_domain(model)
 

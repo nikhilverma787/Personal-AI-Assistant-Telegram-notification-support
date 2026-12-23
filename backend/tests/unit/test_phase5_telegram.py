@@ -239,7 +239,9 @@ async def test_telegram_sync_link_from_updates() -> None:
             super().__init__()
             self.updates: list[dict[str, object]] = []
 
-        async def fetch_updates(self) -> list[dict[str, object]]:
+        async def fetch_updates(
+            self, *, offset: int | None = None, timeout: int = 0
+        ) -> list[dict[str, object]]:
             return self.updates
 
     tg_client = _PollingTelegramClient()
@@ -264,3 +266,116 @@ async def test_telegram_sync_link_from_updates() -> None:
 
     updated_user = await tg_service.sync_link_from_updates(user_id)
     assert updated_user.telegram_id == 8888
+
+
+@pytest.mark.asyncio
+async def test_telegram_poll_updates_and_two_way_confirmation() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    from app.domain.tasks.entities import Task
+
+    async with uow:
+        await uow.users.create(
+            User(id=user_id, email="twoway@example.com", password_hash="hash", telegram_id=9999)
+        )
+        await uow.tasks.create(Task(id=task_id, user_id=user_id, title="Old task"))
+        await uow.commit()
+
+    class _TwoWayTelegramClient(NoopTelegramClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.offsets_seen: list[int | None] = []
+            self.batches: list[list[dict[str, object]]] = []
+
+        async def fetch_updates(
+            self, *, offset: int | None = None, timeout: int = 0
+        ) -> list[dict[str, object]]:
+            self.offsets_seen.append(offset)
+            return self.batches.pop(0) if self.batches else []
+
+    tg_client = _TwoWayTelegramClient()
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(id="del1", name="delete_task", arguments={"task_id": str(task_id)}),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Deleted 'Old task' via Telegram.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    tg_service = TelegramService(
+        uow=uow,
+        telegram_client=tg_client,
+        assistant_service=AssistantService(uow=uow, ai_provider=mock_ai),
+    )
+
+    # Batch 1: User asks from phone to delete task -> prompts YES/NO confirmation
+    tg_client.batches.append(
+        [
+            {
+                "update_id": 1001,
+                "message": {
+                    "message_id": 1,
+                    "chat": {"id": 9999},
+                    "from": {"id": 9999},
+                    "text": f"Delete task {task_id}",
+                },
+            }
+        ]
+    )
+    poll1 = await tg_service.poll_updates_once()
+    assert poll1.processed == 1
+    assert tg_client.offsets_seen == [None]
+    assert "YES" in tg_client.sent_messages[-1][1]
+
+    # Batch 2: User replies YES from phone -> incremental offset=1002 & task deleted
+    tg_client.batches.append(
+        [
+            {
+                "update_id": 1002,
+                "message": {
+                    "message_id": 2,
+                    "chat": {"id": 9999},
+                    "from": {"id": 9999},
+                    "text": "YES",
+                },
+            }
+        ]
+    )
+    poll2 = await tg_service.poll_updates_once()
+    assert poll2.processed == 1
+    assert tg_client.offsets_seen == [None, 1002]
+    assert "Deleted 'Old task'" in tg_client.sent_messages[-1][1]
+
+    async with uow:
+        assert await uow.tasks.get_by_id_for_user(task_id, user_id) is None
+
+    # Internal /internal/telegram/poll requires X-Reminder-Worker-Secret
+    settings = Settings(
+        app_env="test",
+        secret_key=SecretStr("phase5-poll-secret-key-at-least-32-chars"),
+        ai_provider="mock",
+        ai_model="mock-model",
+        reminder_worker_secret=SecretStr("worker-secret-abc"),
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_telegram_service] = lambda: tg_service
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        denied = await client.post("/internal/telegram/poll")
+        assert denied.status_code == 403
+        ok = await client.post(
+            "/internal/telegram/poll",
+            headers={"X-Reminder-Worker-Secret": "worker-secret-abc"},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["fetched"] == 0

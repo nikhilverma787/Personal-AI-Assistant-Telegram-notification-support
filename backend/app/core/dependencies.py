@@ -97,9 +97,17 @@ def get_dashboard_service(
 def get_assistant_service(
     uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
     ai_provider: AIProvider = Depends(get_ai_provider),
+    settings: Settings = Depends(get_app_settings),
 ) -> AssistantService:
     """Provide AssistantService instance."""
-    return AssistantService(uow=uow, ai_provider=ai_provider)
+    return AssistantService(
+        uow=uow,
+        ai_provider=ai_provider,
+        max_steps=settings.agent_max_steps,
+        max_tool_rounds=settings.agent_max_tool_rounds,
+        context_token_budget=settings.ai_context_token_budget,
+        run_token_budget=settings.ai_run_token_budget,
+    )
 
 
 def get_telegram_client(request: Request) -> TelegramClient:

@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     ai_model: str = "gemini-2.5-flash"
     ai_timeout_seconds: float = Field(default=20.0, gt=0.1, le=120.0)
     ai_max_retries: int = Field(default=1, ge=0, le=5)
+    ai_context_token_budget: int = Field(default=6000, ge=500, le=128000)
+    ai_run_token_budget: int = Field(default=12000, ge=1000, le=256000)
+    agent_max_steps: int = Field(default=16, ge=4, le=40)
+    agent_max_tool_rounds: int = Field(default=3, ge=1, le=8)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
 

@@ -84,6 +84,24 @@ services:
           sleep 30
         done
 
+  telegram-poller:
+    image: curlimages/curl:8.12.1
+    container_name: pa-assistant-telegram-poller
+    restart: unless-stopped
+    environment:
+      REMINDER_WORKER_SECRET: ${REMINDER_WORKER_SECRET:-local_dev_worker_secret}
+    depends_on:
+      backend:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -fsS -X POST "http://backend:8000/internal/telegram/poll" \
+            -H "X-Reminder-Worker-Secret: $${REMINDER_WORKER_SECRET}" >/dev/null || true
+          sleep 3
+        done
+
 volumes:
   postgres_data:
     driver: local

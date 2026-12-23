@@ -30,14 +30,20 @@ class AssistantService:
         *,
         uow: UnitOfWork,
         ai_provider: AIProvider,
-        max_steps: int = 12,
+        max_steps: int = 16,
         max_tool_calls: int = 5,
+        max_tool_rounds: int = 3,
+        context_token_budget: int = 6000,
+        run_token_budget: int = 12000,
         tool_timeout_seconds: float = 10.0,
     ) -> None:
         self._uow = uow
         self._ai_provider = ai_provider
         self._max_steps = max_steps
         self._max_tool_calls = max_tool_calls
+        self._max_tool_rounds = max_tool_rounds
+        self._context_token_budget = context_token_budget
+        self._run_token_budget = run_token_budget
         self._tool_timeout_seconds = tool_timeout_seconds
 
     async def handle_message(
@@ -48,11 +54,13 @@ class AssistantService:
         payload: ChatRequestInput,
     ) -> ChatResponseDTO:
         """Process a user message through LangGraph and persist conversation + audit state."""
+        reuse_thread = channel == Channel.TELEGRAM and payload.conversation_id is None
         async with self._uow:
             conversation = await self._uow.conversations.get_or_create_for_channel(
                 user_id=user_id,
                 channel=channel,
                 conversation_id=payload.conversation_id,
+                reuse_channel_thread=reuse_thread,
             )
             await self._uow.conversations.add_message(
                 Message(
@@ -71,9 +79,22 @@ class AssistantService:
                     model=self._ai_provider.default_model,
                     status="running",
                     started_at=datetime.now(tz=UTC),
+                    token_budget=self._run_token_budget,
                 )
             )
             await self._uow.commit()
+
+        # Resume stored pending confirmation if natural-language yes/no came in from Telegram
+        pending_calls = [item.model_dump() for item in payload.pending_tool_calls]
+        confirmed_action = payload.confirmed_action
+        if not pending_calls and conversation.pending_confirmation and confirmed_action is None:
+            normalized = payload.message.strip().lower().rstrip(".!")
+            if normalized in {"yes", "y", "confirm", "approve", "ok", "yes delete", "proceed"}:
+                pending_calls = list(conversation.pending_confirmation)
+                confirmed_action = True
+            elif normalized in {"no", "n", "cancel", "decline", "stop", "abort"}:
+                pending_calls = list(conversation.pending_confirmation)
+                confirmed_action = False
 
         graph = build_agent_graph(
             uow=self._uow,
@@ -86,17 +107,32 @@ class AssistantService:
             "conversation_id": conversation.id,
             "agent_run_id": run.id,
             "user_message": payload.message,
-            "confirmed_action": payload.confirmed_action,
-            "pending_tool_calls": [item.model_dump() for item in payload.pending_tool_calls],
+            "confirmed_action": confirmed_action,
+            "pending_tool_calls": pending_calls,
             "steps_executed": 0,
             "max_steps": self._max_steps,
             "max_tool_calls": self._max_tool_calls,
+            "max_tool_rounds": self._max_tool_rounds,
+            "context_token_budget": self._context_token_budget,
+            "run_token_budget": self._run_token_budget,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
         }
 
-        final_state = await graph.ainvoke(
-            initial_state,
-            config={"recursion_limit": self._max_steps + 5},
-        )
+        try:
+            final_state = await graph.ainvoke(
+                initial_state,
+                config={"recursion_limit": self._max_steps + 10},
+            )
+        except Exception as exc:
+            async with self._uow:
+                run.status = "failed"
+                run.finished_at = datetime.now(tz=UTC)
+                run.error_code = str(getattr(exc, "code", "agent_execution_error"))
+                await self._uow.agent_runs.update_run(run)
+                await self._uow.commit()
+            raise
 
         pending_dtos: list[PendingToolCallDTO] = []
         if final_state.get("awaiting_confirmation"):
@@ -112,7 +148,11 @@ class AssistantService:
                 duration_ms=int(item["duration_ms"]),
                 error_code=item.get("error_code"),
             )
-            for item in (final_state.get("tool_executions_log") or [])
+            for item in (
+                final_state.get("accumulated_tool_executions_log")
+                or final_state.get("tool_executions_log")
+                or []
+            )
         ]
 
         return ChatResponseDTO(
@@ -125,6 +165,10 @@ class AssistantService:
             confirmation_prompt=final_state.get("confirmation_prompt"),
             pending_tool_calls=pending_dtos,
             tool_executions=tool_logs,
+            input_tokens=int(final_state.get("input_tokens", 0)),
+            output_tokens=int(final_state.get("output_tokens", 0)),
+            total_tokens=int(final_state.get("total_tokens", 0)),
+            token_budget=int(final_state.get("run_token_budget", self._run_token_budget)),
         )
 
     async def list_conversations(self, user_id: uuid.UUID) -> list[ConversationDTO]:
@@ -178,6 +222,10 @@ class AssistantService:
                         started_at=run.started_at,
                         finished_at=run.finished_at,
                         error_code=run.error_code,
+                        input_tokens=run.input_tokens,
+                        output_tokens=run.output_tokens,
+                        total_tokens=run.total_tokens,
+                        token_budget=run.token_budget,
                         tool_executions=[
                             ToolExecutionDTO(
                                 id=t.id,

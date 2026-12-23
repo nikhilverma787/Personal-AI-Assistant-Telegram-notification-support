@@ -85,6 +85,10 @@ export interface ChatResponse {
   confirmation_prompt: string | null;
   pending_tool_calls: PendingToolCall[];
   tool_executions: ToolExecution[];
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  token_budget?: number;
 }
 
 export interface Conversation {
@@ -111,6 +115,10 @@ export interface AgentRun {
   started_at: string;
   finished_at: string | null;
   error_code: string | null;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  token_budget?: number;
   tool_executions: ToolExecution[];
 }
 

@@ -72,9 +72,20 @@ export const AgentActivityPage = observer(function AgentActivityPage() {
                     }
                   />
                 </div>
-                <span className="text-xs text-slate-500">
-                  {formatDateTimeInTimezone(run.started_at, authStore.userTimezone)}
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  {typeof run.total_tokens === "number" ? (
+                    <span
+                      data-testid="run-token-usage"
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700"
+                    >
+                      {run.total_tokens.toLocaleString()} /{" "}
+                      {(run.token_budget ?? 12000).toLocaleString()} tokens
+                    </span>
+                  ) : null}
+                  <span>
+                    {formatDateTimeInTimezone(run.started_at, authStore.userTimezone)}
+                  </span>
+                </div>
               </div>
 
               {run.tool_executions.length > 0 ? (

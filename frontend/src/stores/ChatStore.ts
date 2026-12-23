@@ -7,11 +7,19 @@ import type {
   ToolExecution,
 } from "../types/domain";
 
+export interface TokenBudgetSnapshot {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokenBudget: number;
+}
+
 export class ChatStore {
   conversations: Conversation[] = [];
   activeConversationId: string | null = null;
   messages: ChatMessageItem[] = [];
   lastToolExecutions: ToolExecution[] = [];
+  lastTokenUsage: TokenBudgetSnapshot | null = null;
   awaitingConfirmation = false;
   confirmationPrompt: string | null = null;
   pendingToolCalls: PendingToolCall[] = [];
@@ -65,6 +73,7 @@ export class ChatStore {
     this.activeConversationId = null;
     this.messages = [];
     this.lastToolExecutions = [];
+    this.lastTokenUsage = null;
     this.awaitingConfirmation = false;
     this.confirmationPrompt = null;
     this.pendingToolCalls = [];
@@ -117,6 +126,15 @@ export class ChatStore {
       runInAction(() => {
         this.activeConversationId = res.conversation_id;
         this.lastToolExecutions = res.tool_executions;
+        this.lastTokenUsage =
+          typeof res.total_tokens === "number"
+            ? {
+                inputTokens: res.input_tokens ?? 0,
+                outputTokens: res.output_tokens ?? 0,
+                totalTokens: res.total_tokens,
+                tokenBudget: res.token_budget ?? 12000,
+              }
+            : null;
         this.awaitingConfirmation = res.awaiting_confirmation;
         this.confirmationPrompt = res.confirmation_prompt;
         this.pendingToolCalls = res.pending_tool_calls;
@@ -164,6 +182,15 @@ export class ChatStore {
         this.confirmationPrompt = null;
         this.pendingToolCalls = [];
         this.lastToolExecutions = res.tool_executions;
+        this.lastTokenUsage =
+          typeof res.total_tokens === "number"
+            ? {
+                inputTokens: res.input_tokens ?? 0,
+                outputTokens: res.output_tokens ?? 0,
+                totalTokens: res.total_tokens,
+                tokenBudget: res.token_budget ?? 12000,
+              }
+            : null;
         this.messages = [
           ...this.messages,
           {
@@ -205,6 +232,7 @@ export class ChatStore {
     this.activeConversationId = null;
     this.messages = [];
     this.lastToolExecutions = [];
+    this.lastTokenUsage = null;
     this.awaitingConfirmation = false;
     this.confirmationPrompt = null;
     this.pendingToolCalls = [];

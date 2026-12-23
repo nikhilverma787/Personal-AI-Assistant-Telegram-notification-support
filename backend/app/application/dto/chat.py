@@ -51,6 +51,10 @@ class ChatResponseDTO(BaseModel):
     confirmation_prompt: str | None = None
     pending_tool_calls: list[PendingToolCallDTO] = Field(default_factory=list)
     tool_executions: list[ToolExecutionDTO] = Field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    token_budget: int = 12000
 
 
 class ConversationDTO(BaseModel):
@@ -83,4 +87,8 @@ class AgentRunDTO(BaseModel):
     started_at: datetime
     finished_at: datetime | None
     error_code: str | None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    token_budget: int = 12000
     tool_executions: list[ToolExecutionDTO] = Field(default_factory=list)

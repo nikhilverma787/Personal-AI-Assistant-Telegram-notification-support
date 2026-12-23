@@ -107,17 +107,25 @@ class TelegramBotClient:
                 )
             return
 
-    async def fetch_updates(self) -> list[dict[str, Any]]:
+    async def fetch_updates(
+        self, *, offset: int | None = None, timeout: int = 0
+    ) -> list[dict[str, Any]]:
         """Fetch pending bot updates via getUpdates (used when no webhook is registered)."""
         if not self._bot_token:
             return []
         url = f"{self._base_url}/bot{self._bot_token}/getUpdates"
+        params: dict[str, int | str] = {"allowed_updates": '["message"]'}
+        if offset is not None:
+            params["offset"] = offset
+        if timeout > 0:
+            params["timeout"] = timeout
+        request_timeout = max(self._timeout_seconds, float(timeout) + 5.0)
         try:
             async with httpx.AsyncClient(
-                timeout=self._timeout_seconds,
+                timeout=request_timeout,
                 transport=self._transport,
             ) as client:
-                response = await client.get(url)
+                response = await client.get(url, params=params)
             if response.status_code != 200:
                 return []
             payload = response.json()
@@ -144,5 +152,7 @@ class NoopTelegramClient:
             extra={"chat_id": chat_id, "length": len(text)},
         )
 
-    async def fetch_updates(self) -> list[dict[str, Any]]:
+    async def fetch_updates(
+        self, *, offset: int | None = None, timeout: int = 0
+    ) -> list[dict[str, Any]]:
         return []

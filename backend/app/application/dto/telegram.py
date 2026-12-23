@@ -47,3 +47,12 @@ class TelegramWebhookResultDTO(BaseModel):
 
     status: str
     detail: str = ""
+
+
+class TelegramPollResultDTO(BaseModel):
+    """Summary of one Telegram getUpdates polling batch."""
+
+    fetched: int
+    processed: int
+    duplicates: int
+    ignored: int

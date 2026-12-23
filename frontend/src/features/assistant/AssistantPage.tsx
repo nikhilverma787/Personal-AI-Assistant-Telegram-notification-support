@@ -83,17 +83,28 @@ export const AssistantPage = observer(function AssistantPage() {
               Controlled LangGraph workflow with tool validation and confirmation gates.
             </p>
           </div>
-          {chatStore.lastToolExecutions.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5" data-testid="tool-activity-badges">
-              {chatStore.lastToolExecutions.map((tool, idx) => (
-                <StatusBadge
-                  key={`${tool.tool_name}-${idx}`}
-                  label={`${tool.tool_name}: ${tool.status} (${tool.duration_ms}ms)`}
-                  variant={tool.status === "succeeded" ? "success" : "error"}
-                />
-              ))}
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chatStore.lastTokenUsage ? (
+              <span
+                data-testid="chat-token-budget"
+                className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+              >
+                Tokens: {chatStore.lastTokenUsage.totalTokens.toLocaleString()} /{" "}
+                {chatStore.lastTokenUsage.tokenBudget.toLocaleString()}
+              </span>
+            ) : null}
+            {chatStore.lastToolExecutions.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5" data-testid="tool-activity-badges">
+                {chatStore.lastToolExecutions.map((tool, idx) => (
+                  <StatusBadge
+                    key={`${tool.tool_name}-${idx}`}
+                    label={`${tool.tool_name}: ${tool.status} (${tool.duration_ms}ms)`}
+                    variant={tool.status === "succeeded" ? "success" : "error"}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         {chatStore.errorMessage ? (

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.agents.budget import prune_context_to_budget
 from app.application.dto.chat import ChatRequestInput
-from app.application.interfaces.ai_provider import AIResponse, ToolCall
+from app.application.interfaces.ai_provider import AIResponse, ChatMessage, TokenUsage, ToolCall
 from app.application.interfaces.repositories import (
     AgentRunRepository,
     ConversationRepository,
@@ -62,11 +64,16 @@ class _StatefulConvRepo:
         user_id: uuid.UUID,
         channel: Channel,
         conversation_id: uuid.UUID | None = None,
+        reuse_channel_thread: bool = False,
     ) -> Conversation:
         if conversation_id and conversation_id in self._convs:
             conv = self._convs[conversation_id]
             if conv.user_id == user_id:
                 return conv
+        if reuse_channel_thread:
+            for conv in reversed(list(self._convs.values())):
+                if conv.user_id == user_id and conv.channel == channel:
+                    return conv
         new_conv = Conversation(id=uuid.uuid4(), user_id=user_id, channel=channel)
         self._convs[new_conv.id] = new_conv
         return new_conv
@@ -76,6 +83,16 @@ class _StatefulConvRepo:
     ) -> Conversation | None:
         conv = self._convs.get(conversation_id)
         return conv if conv and conv.user_id == user_id else None
+
+    async def set_pending_confirmation(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        pending_calls: list[dict[str, object]] | None,
+    ) -> None:
+        conv = self._convs.get(conversation_id)
+        if conv and conv.user_id == user_id:
+            conv.pending_confirmation = [dict(c) for c in pending_calls] if pending_calls else None
 
     async def list_for_user(self, user_id: uuid.UUID, *, limit: int = 50) -> list[Conversation]:
         return [c for c in self._convs.values() if c.user_id == user_id][:limit]
@@ -377,3 +394,150 @@ async def test_agent_respects_max_steps_and_handles_provider_failures_safely() -
     )
     assert res_rl.status == "failed"
     assert "rate-limited" in res_rl.response.lower()
+
+
+@pytest.mark.asyncio
+async def test_agent_prunes_history_and_tracks_token_budget() -> None:
+    history = [ChatMessage(role="user", content=f"Old message number {i} " * 20) for i in range(12)]
+    pruned = prune_context_to_budget(
+        system_prompt="System prompt",
+        memories=["[pref] Keep replies brief"],
+        history=history,
+        user_message="What is next?",
+        max_context_tokens=700,
+    )
+    assert pruned.omitted_messages > 0
+    assert len(pruned.history) < len(history)
+    assert "omitted to stay within token budget" in pruned.history[0].content
+
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="Checked tasks under budget.",
+                usage=TokenUsage(input_tokens=180, output_tokens=45, total_tokens=225),
+                provider="mock",
+                model="mock-model",
+            )
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai, run_token_budget=5000)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="hello assistant"),
+    )
+    assert res.input_tokens == 180
+    assert res.output_tokens == 45
+    assert res.total_tokens == 225
+    assert res.token_budget == 5000
+
+    runs = await svc.list_agent_runs(user_id)
+    assert runs[0].total_tokens == 225
+    assert runs[0].token_budget == 5000
+
+
+@pytest.mark.asyncio
+async def test_agent_multi_step_lookup_then_complete_task() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    task_id = uuid.uuid4()
+    async with uow:
+        await uow.tasks.create(Task(id=task_id, user_id=user_id, title="Submit expense report"))
+        await uow.commit()
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(ToolCall(id="step1", name="list_tasks", arguments={}),),
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=100, output_tokens=20, total_tokens=120),
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="step2",
+                        name="complete_task",
+                        arguments={"task_id": str(task_id)},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=160, output_tokens=25, total_tokens=185),
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Marked 'Submit expense report' as completed.",
+                usage=TokenUsage(input_tokens=90, output_tokens=15, total_tokens=105),
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Complete my Submit expense report task"),
+    )
+
+    assert res.status == "completed"
+    assert [t.tool_name for t in res.tool_executions] == ["list_tasks", "complete_task"]
+    assert res.total_tokens == 410
+    async with uow:
+        updated = await uow.tasks.get_by_id_for_user(task_id, user_id)
+    assert updated is not None and updated.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_agent_retries_when_planner_claims_action_without_tool() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    future_iso = (datetime.now(tz=UTC) + timedelta(minutes=20)).isoformat()
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="I have scheduled your reminder to call Alice.",
+                tool_calls=(),
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="rem1",
+                        name="create_reminder",
+                        arguments={"title": "Call Alice", "scheduled_at": future_iso},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Reminder 'Call Alice' is scheduled.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Remind me in 20 minutes to call Alice"),
+    )
+
+    assert res.status == "completed"
+    assert [t.tool_name for t in res.tool_executions] == ["create_reminder"]
+    async with uow:
+        reminders = await uow.reminders.list_for_user(user_id)
+    assert len(reminders) == 1
+    assert reminders[0].title == "Call Alice"

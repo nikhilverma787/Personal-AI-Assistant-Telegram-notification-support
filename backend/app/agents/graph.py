@@ -26,6 +26,14 @@ def _route_after_permissions(
     return "execute_tools"
 
 
+def _route_after_validation(
+    state: AgentGraphState,
+) -> Literal["plan_action", "compose_response"]:
+    if state.get("should_replan", False):
+        return "plan_action"
+    return "compose_response"
+
+
 def build_agent_graph(
     *,
     uow: UnitOfWork,
@@ -69,7 +77,14 @@ def build_agent_graph(
 
     graph.add_edge("request_confirmation", "save_execution")
     graph.add_edge("execute_tools", "validate_result")
-    graph.add_edge("validate_result", "compose_response")
+    graph.add_conditional_edges(
+        "validate_result",
+        _route_after_validation,
+        {
+            "plan_action": "plan_action",
+            "compose_response": "compose_response",
+        },
+    )
     graph.add_edge("compose_response", "save_execution")
     graph.add_edge("save_execution", END)
 

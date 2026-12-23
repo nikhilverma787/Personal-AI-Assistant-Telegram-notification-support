@@ -107,10 +107,17 @@ class ConversationRepository(Protocol):
         user_id: uuid.UUID,
         channel: Channel,
         conversation_id: uuid.UUID | None = None,
+        reuse_channel_thread: bool = False,
     ) -> Conversation: ...
     async def get_by_id_for_user(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
     ) -> Conversation | None: ...
+    async def set_pending_confirmation(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        pending_calls: list[dict[str, object]] | None,
+    ) -> None: ...
     async def list_for_user(
         self, user_id: uuid.UUID, *, limit: int = 50
     ) -> Sequence[Conversation]: ...
@@ -140,6 +147,7 @@ class TelegramRepository(Protocol):
     async def mark_update_processed(
         self, *, update_id: int, telegram_user_id: int | None
     ) -> bool: ...
+    async def get_last_processed_update_id(self) -> int | None: ...
     async def create_link_code(
         self, *, code: str, user_id: uuid.UUID, expires_at: datetime
     ) -> None: ...

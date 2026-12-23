@@ -167,12 +167,29 @@ jobs:
           done
           PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 PLAYWRIGHT_API_URL=http://127.0.0.1:8000 npx playwright test
 
+      - name: Upload Playwright report and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
   docker-build:
-    name: Backend Docker Build
+    name: Docker Compose & Container Builds
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Docker Compose configuration
+        run: docker compose -f compose.yaml config >/dev/null
+
       - name: Build backend Docker image
         run: docker build -t personal-ai-assistant-backend:ci ./backend
+
+      - name: Build frontend Docker image
+        run: docker build -t personal-ai-assistant-frontend:ci ./frontend
