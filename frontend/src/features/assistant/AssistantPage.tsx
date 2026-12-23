@@ -45,7 +45,7 @@ export const AssistantPage = observer(function AssistantPage() {
           </button>
         </div>
 
-        <ul className="mt-4 space-y-1.5">
+        <ul className="mt-4 max-h-52 space-y-1.5 overflow-y-auto lg:max-h-[28rem]">
           {chatStore.conversations.length === 0 ? (
             <li className="text-xs text-slate-500">No conversations yet.</li>
           ) : (

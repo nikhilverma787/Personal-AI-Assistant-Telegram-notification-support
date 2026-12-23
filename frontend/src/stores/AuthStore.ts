@@ -1,5 +1,6 @@
 import { makeAutoObservable, runInAction } from "mobx";
 import { AuthService, authService } from "../services/authService";
+import { ApiClientError } from "../types/api";
 import type { TelegramLinkCode, User } from "../types/domain";
 
 const TOKEN_STORAGE_KEY = "pa_assistant_auth_token";
@@ -29,6 +30,7 @@ export class AuthStore {
   user: User | null = null;
   isLoading = false;
   isSubmitting = false;
+  isSyncingTelegram = false;
   errorMessage: string | null = null;
   telegramLinkCode: TelegramLinkCode | null = null;
   private readonly authApi: AuthService;
@@ -56,7 +58,7 @@ export class AuthStore {
   }
 
   async initialize(): Promise<void> {
-    if (!this.token || this.user) {
+    if (!this.token || this.user || this.isLoading) {
       return;
     }
     this.isLoading = true;
@@ -66,9 +68,17 @@ export class AuthStore {
         this.user = profile;
         this.isLoading = false;
       });
-    } catch {
+    } catch (error) {
       runInAction(() => {
-        this.logout();
+        const isAuthFailure =
+          error instanceof ApiClientError &&
+          (error.status === 401 || error.status === 403);
+        if (isAuthFailure) {
+          this.logout();
+        } else {
+          this.errorMessage =
+            error instanceof Error ? error.message : "Could not load user profile.";
+        }
         this.isLoading = false;
       });
     }
@@ -166,21 +176,22 @@ export class AuthStore {
   }
 
   async syncTelegramLink(): Promise<boolean> {
-    this.isSubmitting = true;
+    if (this.isSyncingTelegram) return false;
+    this.isSyncingTelegram = true;
     this.errorMessage = null;
     try {
       const updated = await this.authApi.syncTelegramLink();
       runInAction(() => {
         this.user = updated;
         this.telegramLinkCode = null;
-        this.isSubmitting = false;
+        this.isSyncingTelegram = false;
       });
       return true;
     } catch (error) {
       runInAction(() => {
         this.errorMessage =
           error instanceof Error ? error.message : "Could not verify Telegram link yet.";
-        this.isSubmitting = false;
+        this.isSyncingTelegram = false;
       });
       return false;
     }

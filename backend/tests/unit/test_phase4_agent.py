@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -131,6 +132,16 @@ class _StatefulRunRepo:
         self, agent_run_id: uuid.UUID, user_id: uuid.UUID
     ) -> list[ToolExecution]:
         return [t for t in self._tools if t.agent_run_id == agent_run_id]
+
+    async def list_tool_executions_for_runs(
+        self, agent_run_ids: Sequence[uuid.UUID], user_id: uuid.UUID
+    ) -> dict[uuid.UUID, list[ToolExecution]]:
+        wanted = set(agent_run_ids)
+        grouped: dict[uuid.UUID, list[ToolExecution]] = {rid: [] for rid in agent_run_ids}
+        for tool in self._tools:
+            if tool.agent_run_id in wanted:
+                grouped.setdefault(tool.agent_run_id, []).append(tool)
+        return grouped
 
 
 async def _seed_user(uow: _FullFakeUnitOfWork) -> uuid.UUID:

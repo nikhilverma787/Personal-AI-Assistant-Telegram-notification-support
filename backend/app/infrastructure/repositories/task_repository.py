@@ -74,11 +74,13 @@ class SqlAlchemyTaskRepository:
         if priority is not None:
             stmt = stmt.where(TaskModel.priority == priority.value)
         if search:
-            pattern = f"%{search.strip()}%"
+            cleaned = search.strip()
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
             stmt = stmt.where(
                 or_(
-                    TaskModel.title.ilike(pattern),
-                    TaskModel.description.ilike(pattern),
+                    TaskModel.title.ilike(pattern, escape="\\"),
+                    TaskModel.description.ilike(pattern, escape="\\"),
                 )
             )
         stmt = stmt.order_by(TaskModel.created_at.desc()).limit(limit).offset(offset)

@@ -139,8 +139,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                     "duration_ms": duration_ms,
                 },
             )
-            _request_id_ctx.reset(token)
             raise
+        finally:
+            _request_id_ctx.reset(token)
 
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers[REQUEST_ID_HEADER] = request_id
@@ -153,5 +154,4 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 "duration_ms": duration_ms,
             },
         )
-        _request_id_ctx.reset(token)
         return response

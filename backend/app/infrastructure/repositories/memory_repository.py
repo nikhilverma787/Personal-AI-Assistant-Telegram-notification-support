@@ -56,8 +56,10 @@ class SqlAlchemyMemoryRepository:
         if category:
             stmt = stmt.where(MemoryModel.category == category.strip().lower())
         if query:
-            pattern = f"%{query.strip()}%"
-            stmt = stmt.where(MemoryModel.content.ilike(pattern))
+            cleaned = query.strip()
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            stmt = stmt.where(MemoryModel.content.ilike(pattern, escape="\\"))
         stmt = stmt.order_by(MemoryModel.created_at.desc()).limit(limit)
         result = await self._session.scalars(stmt)
         return [_to_domain(row) for row in result.all()]

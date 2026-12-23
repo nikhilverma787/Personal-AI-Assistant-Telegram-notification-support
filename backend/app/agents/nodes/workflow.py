@@ -448,9 +448,12 @@ class AgentWorkflowNodes:
         """Pause before destructive actions and ask user for explicit confirmation."""
         steps = self._increment_step(state)
         planned = state.get("planned_tool_calls") or []
-        tool_names = ", ".join(tc.name for tc in planned)
+        summary_parts = [
+            f"{tc.name}({', '.join(f'{k}={v}' for k, v in tc.arguments.items())})" for tc in planned
+        ]
+        tool_summary = "; ".join(summary_parts)
         prompt = (
-            f"Confirmation required before executing sensitive action(s): {tool_names}. "
+            f"Confirmation required before executing sensitive action(s): {tool_summary}. "
             "Reply YES to proceed or NO to cancel."
         )
         return {

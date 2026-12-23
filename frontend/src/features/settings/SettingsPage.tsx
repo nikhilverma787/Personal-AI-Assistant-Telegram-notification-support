@@ -10,6 +10,7 @@ export const SettingsPage = observer(function SettingsPage() {
   const [timezone, setTimezone] = useState(authStore.user?.timezone ?? "UTC");
   const [profileSaved, setProfileSaved] = useState(false);
   const [telegramLinkedMessage, setTelegramLinkedMessage] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const [memCategory, setMemCategory] = useState("preference");
   const [memContent, setMemContent] = useState("");
@@ -161,25 +162,40 @@ export const SettingsPage = observer(function SettingsPage() {
             </button>
             <button
               type="button"
-              disabled={authStore.isSubmitting}
+              disabled={authStore.isSyncingTelegram}
               onClick={() => void handleSyncTelegram()}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
             >
-              {authStore.isSubmitting ? "Checking..." : "Verify & Link Telegram"}
+              {authStore.isSyncingTelegram ? "Checking..." : "Verify & Link Telegram"}
             </button>
           </div>
           {authStore.telegramLinkCode ? (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800">
-              Send this command to your Telegram bot:{" "}
-              <code className="font-semibold">
-                /link {authStore.telegramLinkCode.code}
-              </code>{" "}
-              (expires{" "}
-              {formatDateTimeInTimezone(
-                authStore.telegramLinkCode.expires_at,
-                authStore.userTimezone,
-              )}
-              )
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800">
+              <span>
+                Send this command to your Telegram bot:{" "}
+                <code className="font-semibold">
+                  /link {authStore.telegramLinkCode.code}
+                </code>{" "}
+                (expires{" "}
+                {formatDateTimeInTimezone(
+                  authStore.telegramLinkCode.expires_at,
+                  authStore.userTimezone,
+                )}
+                )
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(
+                    `/link ${authStore.telegramLinkCode?.code ?? ""}`,
+                  );
+                  setCopiedCode(true);
+                  setTimeout(() => setCopiedCode(false), 2000);
+                }}
+                className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {copiedCode ? "Copied" : "Copy command"}
+              </button>
             </div>
           ) : null}
         </div>

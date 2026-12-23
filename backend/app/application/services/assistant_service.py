@@ -206,12 +206,16 @@ class AssistantService:
         ]
 
     async def list_agent_runs(self, user_id: uuid.UUID) -> list[AgentRunDTO]:
-        """List agent execution runs and tool execution logs for the user."""
+        """List agent execution runs and batch-loaded tool execution logs for the user."""
         async with self._uow:
-            runs = await self._uow.agent_runs.list_runs_for_user(user_id)
+            runs = list(await self._uow.agent_runs.list_runs_for_user(user_id))
+            tools_by_run = await self._uow.agent_runs.list_tool_executions_for_runs(
+                [run.id for run in runs],
+                user_id,
+            )
             result: list[AgentRunDTO] = []
             for run in runs:
-                tools = await self._uow.agent_runs.list_tool_executions(run.id, user_id)
+                tools = tools_by_run.get(run.id, [])
                 result.append(
                     AgentRunDTO(
                         id=run.id,

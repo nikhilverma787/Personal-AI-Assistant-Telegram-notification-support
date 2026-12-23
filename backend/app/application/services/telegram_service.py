@@ -151,11 +151,25 @@ class TelegramService:
             )
             return TelegramWebhookResultDTO(status="unlinked_user")
 
-        agent_result = await self._assistant_service.handle_message(
-            user_id=user.id,
-            channel=Channel.TELEGRAM,
-            payload=ChatRequestInput(message=text),
-        )
+        try:
+            agent_result = await self._assistant_service.handle_message(
+                user_id=user.id,
+                channel=Channel.TELEGRAM,
+                payload=ChatRequestInput(message=text),
+            )
+        except Exception as exc:
+            logger.exception(
+                "Telegram assistant execution failed",
+                extra={"chat_id": chat_id, "exception_type": type(exc).__name__},
+            )
+            await self._safe_send(
+                chat_id=chat_id,
+                text=(
+                    "Sorry, I encountered an internal error processing that message. "
+                    "Please try again."
+                ),
+            )
+            return TelegramWebhookResultDTO(status="error", detail=type(exc).__name__)
         await self._safe_send(chat_id=chat_id, text=agent_result.response)
         return TelegramWebhookResultDTO(status="processed", detail=str(agent_result.agent_run_id))
 

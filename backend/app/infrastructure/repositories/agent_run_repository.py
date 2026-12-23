@@ -126,3 +126,24 @@ class SqlAlchemyAgentRunRepository:
         )
         result = await self._session.scalars(stmt)
         return [_tool_to_domain(row) for row in result.all()]
+
+    async def list_tool_executions_for_runs(
+        self, agent_run_ids: Sequence[uuid.UUID], user_id: uuid.UUID
+    ) -> dict[uuid.UUID, list[ToolExecution]]:
+        """Batch-load tool executions across multiple runs in a single query."""
+        if not agent_run_ids:
+            return {}
+        stmt = (
+            select(ToolExecutionModel)
+            .join(AgentRunModel, AgentRunModel.id == ToolExecutionModel.agent_run_id)
+            .where(
+                ToolExecutionModel.agent_run_id.in_(agent_run_ids),
+                AgentRunModel.user_id == user_id,
+            )
+            .order_by(ToolExecutionModel.created_at.asc())
+        )
+        result = await self._session.scalars(stmt)
+        grouped: dict[uuid.UUID, list[ToolExecution]] = {rid: [] for rid in agent_run_ids}
+        for row in result.all():
+            grouped.setdefault(row.agent_run_id, []).append(_tool_to_domain(row))
+        return grouped

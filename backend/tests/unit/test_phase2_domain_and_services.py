@@ -255,6 +255,11 @@ class _InMemoryAgentRunRepo:
     ) -> Sequence[ToolExecution]:
         return []
 
+    async def list_tool_executions_for_runs(
+        self, agent_run_ids: Sequence[uuid.UUID], user_id: uuid.UUID
+    ) -> dict[uuid.UUID, list[ToolExecution]]:
+        return {rid: [] for rid in agent_run_ids}
+
 
 class _InMemoryTelegramRepo:
     def __init__(self) -> None:

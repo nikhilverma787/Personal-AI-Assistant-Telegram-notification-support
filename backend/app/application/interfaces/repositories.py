@@ -139,6 +139,9 @@ class AgentRunRepository(Protocol):
     async def list_tool_executions(
         self, agent_run_id: uuid.UUID, user_id: uuid.UUID
     ) -> Sequence[ToolExecution]: ...
+    async def list_tool_executions_for_runs(
+        self, agent_run_ids: Sequence[uuid.UUID], user_id: uuid.UUID
+    ) -> dict[uuid.UUID, list[ToolExecution]]: ...
 
 
 class TelegramRepository(Protocol):
