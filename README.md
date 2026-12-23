@@ -89,16 +89,16 @@ docker compose exec backend python -m app.workers.seed
 
 ## Free-Tier Production Deployment (No Tunnel Needed)
 
-In production, your cloud host gives your backend a permanent `https://` URL—**no Cloudflare tunnel is needed**:
+In production, your cloud host gives your backend a permanent `https://` URL—**no Cloudflare tunnel is needed**. Follow the full step-by-step playbook in **[docs/deployment.md](docs/deployment.md)**.
 
 | Component | Free Host | Config / Action |
 |---|---|---|
-| **Database** | **Supabase** PostgreSQL | Create DB -> run `DATABASE_URL="postgresql+asyncpg://..." uv run alembic upgrade head` |
+| **Database** | **Supabase** PostgreSQL | Session Pooler (`port 5432`, `postgresql+asyncpg://...`) — Render runs migrations automatically |
 | **Backend + MCP + Webhook** | **Render** Web Service | Deploy `backend/` using [`deployment/render.yaml`](deployment/render.yaml) with `.env` secrets |
 | **Frontend SPA** | **Cloudflare Pages** | Build `frontend/` (`npm ci && npm run build` -> `dist/`), set `VITE_API_BASE_URL=https://<render-api>` |
 | **1-Min Reminder Cron** | **Cloudflare Workers** | Deploy [`deployment/cloudflare/reminder-cron`](deployment/cloudflare/reminder-cron/wrangler.toml) with `REMINDER_WORKER_SECRET` |
 
-After deploying Render, register your permanent HTTPS webhook **once**:
+After deploying Render, register your permanent HTTPS webhook **once** (or via `curl` as shown in [docs/deployment.md](docs/deployment.md#step-8-register-telegram-push-webhook-one-time-setup)):
 
 ```bash
 python -m app.workers.telegram_webhook set https://<your-render-service>.onrender.com
