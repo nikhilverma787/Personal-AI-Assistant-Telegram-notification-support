@@ -1,7 +1,7 @@
 # GitHub Actions Workflows
 
-The CI workflow lives at `.github/workflows/ci.yml` and runs on pull requests to `main` and
-pushes to `main`. It splits backend quality checks, unit tests, PostgreSQL integration tests,
+The CI workflow lives at `.github/workflows/ci.yml` and runs on pull requests and pushes to
+`master` and `main`. It splits backend quality checks, unit tests, PostgreSQL integration tests,
 MCP contract tests, frontend quality checks, and frontend unit/build checks into parallel jobs.
 Playwright runs after those checks pass, followed by Docker validation and image builds.
 

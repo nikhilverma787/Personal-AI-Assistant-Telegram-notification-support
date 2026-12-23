@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master, main]
   push:
-    branches: [main]
+    branches: [master, main]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend-quality:
-    name: Backend Format, Lint & Typecheck
+    name: Backend Lint & Typecheck (Ruff & Mypy)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -147,7 +147,7 @@ jobs:
       - run: npm run build
 
   playwright:
-    name: Playwright End-to-End Tests
+    name: Playwright E2E Specs
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
@@ -196,21 +196,36 @@ jobs:
           SECRET_KEY: ci-e2e-test-secret-key-at-least-32-characters
           AI_PROVIDER: mock
           AI_MODEL: mock-model
+          TELEGRAM_WEBHOOK_SECRET: ci-e2e-telegram-secret
+          REMINDER_WORKER_SECRET: ci-e2e-worker-secret
           CORS_ORIGINS: http://127.0.0.1:5173
+          VITE_PROXY_TARGET: http://127.0.0.1:8000
         run: |
+          BE_PID=""
+          FE_PID=""
+          cleanup() {
+            [ -n "$FE_PID" ] && kill "$FE_PID" >/dev/null 2>&1 || true
+            [ -n "$BE_PID" ] && kill "$BE_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
           cd ../backend
           uv run alembic upgrade head
-          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/be-ci.log 2>&1 &
+          BE_PID=$!
           cd ../frontend
-          npm run dev -- --host 127.0.0.1 --port 5173 &
+          npx vite --host 127.0.0.1 --port 5173 --strictPort >/tmp/fe-ci.log 2>&1 &
+          FE_PID=$!
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8000/health/ready >/dev/null && curl -sf http://127.0.0.1:5173 >/dev/null; then
               break
             fi
             sleep 1
           done
-          curl -sf http://127.0.0.1:8000/health/ready >/dev/null
-          curl -sf http://127.0.0.1:5173 >/dev/null
+          if ! curl -sf http://127.0.0.1:8000/health/ready >/dev/null || ! curl -sf http://127.0.0.1:5173 >/dev/null; then
+            cat /tmp/be-ci.log || true
+            cat /tmp/fe-ci.log || true
+            exit 1
+          fi
           PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 PLAYWRIGHT_API_URL=http://127.0.0.1:8000 npx playwright test
         working-directory: frontend
       - name: Upload Playwright report and traces

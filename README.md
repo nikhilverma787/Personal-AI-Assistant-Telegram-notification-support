@@ -1,6 +1,6 @@
 # Personal AI Assistant
 
-A production-oriented modular monolith built with **Clean Architecture**, **FastAPI**, **PostgreSQL**, **SQLAlchemy 2.x**, **Alembic**, **LangGraph**, **Official Python MCP SDK**, **Telegram Bot API**, **React**, **TypeScript**, **MobX**, and **Tailwind CSS**.
+Modular-monolith **Personal AI Assistant** built with **Clean Architecture**, **FastAPI**, **PostgreSQL (`SKIP LOCKED`)**, stateful multi-step **LangGraph** workflows with **Token Budgeting**, an authenticated **MCP Server**, **Two-Way Telegram Push Webhooks**, and a **React + TypeScript + MobX + Tailwind CSS** sidebar workspace.
 
 ## Feature Walkthrough
 
@@ -8,160 +8,89 @@ A production-oriented modular monolith built with **Clean Architecture**, **Fast
 
 <video src="docs/walkthroughs/assets/feature-walkthrough.mp4" controls muted playsinline width="100%"></video>
 
-- Direct MP4 video link: [docs/walkthroughs/assets/feature-walkthrough.mp4](docs/walkthroughs/assets/feature-walkthrough.mp4)
-- Full walkthrough guide: [docs/walkthroughs/feature-walkthrough.md](docs/walkthroughs/feature-walkthrough.md)
-- Complete feature & two-way Telegram step-by-step guide: [docs/telegram-and-features.md](docs/telegram-and-features.md)
-
-## Key Features
-
-- **Responsive Sidebar Workspace**: Persistent desktop sidebar + mobile drawer with active timezone, `Telegram linked` badge, quick reminder presets (`+2m`, `+15m`, `+1h`), and cross-account MobX store isolation on sign-out.
-- **Controlled Multi-Step LangGraph Agent & Token Budgeting**: Supports lookup-then-mutate chaining (e.g., `list_tasks -> complete_task`), context window pruning (`ai_context_token_budget`), per-run token budgets (`ai_run_token_budget`) visible in **Assistant Chat** and **Activity**, anti-hallucination verification, and confirmation gates before destructive actions.
-- **Two-Way Telegram Push Webhook**: Receives phone commands instantaneously via `POST /api/v1/telegram/webhook` (zero idle polling) with atomic retry/dead-letter lifecycle (`0004_telegram_update_lifecycle`), multi-turn thread continuity, phone `YES`/`NO` confirmations, and clean timezone-aware reminder alerts (`⏰ Reminder: ...`).
-- **Streamable HTTP MCP Server**: Authenticated `/mcp` endpoint exposing all 10 Pydantic-validated task, reminder, and memory tools with sliding-window rate limiting and per-user isolation.
-- **Automated CI/CD Pipeline**: Parallel GitHub Actions checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) covering Ruff, Mypy, pytest unit/contract/PostgreSQL integration, ESLint/TypeScript/Vitest, Playwright Chromium E2E, and Docker image builds.
-
-## Architecture & Documentation
-
-- Features & Two-Way Telegram Setup Guide: [docs/telegram-and-features.md](docs/telegram-and-features.md)
-- Architecture overview: [docs/architecture.md](docs/architecture.md)
-- Database schema & migrations: [docs/database.md](docs/database.md)
-- REST API contracts: [docs/api-contracts.md](docs/api-contracts.md)
-- LangGraph agent workflow: [docs/agent-workflows.md](docs/agent-workflows.md)
-- MCP server & tool contracts: [docs/mcp-tools.md](docs/mcp-tools.md)
-- Testing guide: [docs/testing.md](docs/testing.md)
-- Production Deployment & Recovery: [docs/deployment.md](docs/deployment.md)
-
-### Phase Guides
-
-1. [Phase 1 — Project Foundation](docs/phases/phase-1-foundation.md)
-2. [Phase 2 — PostgreSQL and Domain Layer](docs/phases/phase-2-database-domain.md)
-3. [Phase 3 — AI Provider Integration](docs/phases/phase-3-ai-providers.md)
-4. [Phase 4 — LangGraph Agent and MCP](docs/phases/phase-4-agent-mcp.md)
-5. [Phase 5 — Telegram Integration](docs/phases/phase-5-telegram.md)
-6. [Phase 6 — Reminder Dispatch Worker](docs/phases/phase-6-reminder-dispatch.md)
-7. [Phase 7 — React Dashboard & Playwright E2E](docs/phases/phase-7-react-dashboard.md)
-8. [Phase 8 — Hardening & Deployment](docs/phases/phase-8-hardening-deployment.md)
-
-## Quick Start (Local Docker)
-
-### 1. Single Docker Command (Full Stack)
-
-Run PostgreSQL, Alembic migrations (`0001`–`0004`), FastAPI backend, React frontend, and the local reminder scheduler with one command:
-
-```bash
-cp .env.example .env   # Optional: add GEMINI_API_KEY / GROQ_API_KEY / TELEGRAM_BOT_TOKEN
-docker compose up --build -d
-```
-
-Open:
-- **Web Dashboard**: `http://localhost:5173` (or `FRONTEND_PORT` in `.env`)
-- **Backend API & Swagger Docs**: `http://localhost:8000/docs`
-- **Health Readiness**: `http://localhost:8000/health/ready`
-- **MCP Endpoint**: `http://localhost:8000/mcp`
-
-#### Seed Demo Data (Development Only)
-
-```bash
-docker compose exec backend python -m app.workers.seed
-```
-
-Demo accounts created:
-- Primary user: `nikhil@example.com` / `DemoPassword123!` (`Asia/Kolkata`)
-- Secondary user (for isolation testing): `alice@example.com` / `AlicePassword123!` (`UTC`)
+- Direct MP4 video: [feature-walkthrough.mp4](docs/walkthroughs/assets/feature-walkthrough.mp4)
 
 ---
 
-### 2. Connect Two-Way Telegram Locally (Zero Polling via Cloudflare Tunnel)
+## Core Architecture & Features
 
-Telegram requires a public `https://` URL to push updates. For local development only, Compose includes an optional `telegram-tunnel` container (`cloudflare/cloudflared`):
+- **Agentic LangGraph Workflow & Token Budget**: Multi-step tool chaining (`list_tasks -> complete_task`), context-window pruning (`ai_context_token_budget`), per-run token limits (`ai_run_token_budget`) visible in Chat & Activity, anti-hallucination action guard, confirmation gate for destructive actions, and plain-text output cleanup.
+- **Two-Way Telegram Push Webhook**: Instant messaging (`POST /api/v1/telegram/webhook`) with zero idle polling, durable PostgreSQL retry/dead-letter lifecycle, multi-turn conversation continuity, phone `YES`/`NO` confirmations, and timezone-aware reminder push alerts.
+- **MCP & CI/CD**: Authenticated Streamable HTTP `/mcp` tool server and automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) running Ruff, Mypy, pytest specs (unit, contract, PostgreSQL integration), ESLint/TypeScript/Vitest, Playwright E2E specs, and Docker builds.
 
-1. Set `TELEGRAM_BOT_TOKEN` (from `@BotFather`) and a random `TELEGRAM_WEBHOOK_SECRET` in `.env`.
-2. Start the stack with the `--profile tunnel` flag:
-   ```bash
-   docker compose --profile tunnel up --build -d --remove-orphans
-   ```
-3. Read your assigned `https://...trycloudflare.com` URL:
+---
+
+## Complete Setup Guide (Local Docker -> Two-Way Telegram)
+
+### Step 1: Configure `.env`
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and set your AI key + Telegram bot token (`@BotFather`) + generated secrets:
+
+```dotenv
+AI_PROVIDER=gemini                 # gemini | groq | mock
+AI_MODEL=gemini-2.5-flash          # or gemini-3.5-flash-lite
+GEMINI_API_KEY=<your-gemini-api-key>
+
+TELEGRAM_BOT_TOKEN=<your-botfather-token>
+TELEGRAM_WEBHOOK_SECRET=<random-hex-secret>   # python3 -c "import secrets; print(secrets.token_hex(24))"
+REMINDER_WORKER_SECRET=<random-hex-secret>    # python3 -c "import secrets; print(secrets.token_hex(24))"
+```
+
+### Step 2: Start Everything with 1 Docker Command
+
+Start PostgreSQL, Alembic migrations, FastAPI backend, React frontend, Reminder Scheduler, and the dev Cloudflare HTTPS tunnel:
+
+```bash
+docker compose --profile tunnel up --build -d
+```
+
+*(Prefix with `sudo` if required on your Linux host. In production on HTTPS, omit `--profile tunnel`.)*
+
+- **Web Dashboard**: `http://localhost:5173` (or `FRONTEND_PORT` in `.env`)
+- **API Docs / Health**: `http://localhost:8000/docs` · `http://localhost:8000/health/ready`
+
+### Step 3: Bind Telegram Push Webhook (Zero Polling)
+
+1. Read the temporary `https://...trycloudflare.com` URL created by `telegram-tunnel`:
    ```bash
    docker compose logs telegram-tunnel
    ```
-4. Register Telegram's push webhook using the built-in CLI helper:
+2. Register the webhook with Telegram (reads `.env` secrets automatically):
    ```bash
-   docker compose exec backend python -m app.workers.telegram_webhook set https://<your-tunnel-subdomain>.trycloudflare.com
-   docker compose exec backend python -m app.workers.telegram_webhook info
+   docker compose exec backend python -m app.workers.telegram_webhook set https://<your-tunnel-url>.trycloudflare.com
    ```
-5. In the Web UI, open **Settings**, click **Generate Telegram link code**, send `/link <CODE>` to your bot in Telegram, and click **Verify & Link Telegram**.
 
-Full command reference & phone test scenarios: [docs/telegram-and-features.md](docs/telegram-and-features.md).
+### Step 4: Link Your Account & Test Two-Way Chat
+
+1. Open the Web UI -> register/sign in -> go to **Settings** -> click **Generate Telegram link code** -> click **Copy command**.
+2. Send `/start` and `/link <CODE>` to your bot in Telegram, then click **Verify & Link Telegram** in Settings.
+3. Message your bot directly from Telegram:
+   - `"List my tasks"` or `"Create a high priority task to verify setup"`
+   - `"Complete my verify setup task"`
+   - `"Remind me in 2 minutes to check Telegram alert"` -> receives formatted `⏰ Reminder:` notification
+   - `"Delete my verify setup task"` -> reply `YES` or `NO` in Telegram
+
+*(Optional dev seed data: `docker compose exec backend python -m app.workers.seed` -> creates `nikhil@example.com` / `DemoPassword123!`.)*
 
 ---
 
-### 3. Free-Tier Production Deployment (No Tunnel Required)
+## Free-Tier Production Deployment (No Tunnel Needed)
 
-In production, your host provides a permanent `https://` domain—do **not** run `telegram-tunnel` or `reminder-scheduler`. This project is pre-configured for a **$0 / free-tier cloud stack**:
+In production, your cloud host gives your backend a permanent `https://` URL—**no Cloudflare tunnel is needed**:
 
-| Layer | Free Platform | Configuration / Artifact |
+| Component | Free Host | Config / Action |
 |---|---|---|
-| **Frontend (React SPA)** | Cloudflare Pages | Root `frontend/`, build `npm ci && npm run build`, output `dist/`, env `VITE_API_BASE_URL=https://<render-api>` |
-| **Backend API + Webhook + MCP** | Render Web Service | [`deployment/render.yaml`](deployment/render.yaml), [`backend/Dockerfile`](backend/Dockerfile) |
-| **PostgreSQL Database** | Supabase Free PostgreSQL | [`backend/migrations/`](backend/migrations/) (`alembic upgrade head`) |
-| **1-Minute Reminder Cron** | Cloudflare Workers | [`deployment/cloudflare/reminder-cron/wrangler.toml`](deployment/cloudflare/reminder-cron/wrangler.toml) |
+| **Database** | **Supabase** PostgreSQL | Create DB -> run `DATABASE_URL="postgresql+asyncpg://..." uv run alembic upgrade head` |
+| **Backend + MCP + Webhook** | **Render** Web Service | Deploy `backend/` using [`deployment/render.yaml`](deployment/render.yaml) with `.env` secrets |
+| **Frontend SPA** | **Cloudflare Pages** | Build `frontend/` (`npm ci && npm run build` -> `dist/`), set `VITE_API_BASE_URL=https://<render-api>` |
+| **1-Min Reminder Cron** | **Cloudflare Workers** | Deploy [`deployment/cloudflare/reminder-cron`](deployment/cloudflare/reminder-cron/wrangler.toml) with `REMINDER_WORKER_SECRET` |
 
-**Production Deployment Steps:**
-1. Create a **Supabase PostgreSQL** database and run `DATABASE_URL="postgresql+asyncpg://..." uv run alembic upgrade head` from `backend/`.
-2. Deploy **Backend** on **Render** using [`deployment/render.yaml`](deployment/render.yaml) and configure production secrets (`SECRET_KEY`, `DATABASE_URL`, `GEMINI_API_KEY` or `GROQ_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `REMINDER_WORKER_SECRET`, `MCP_AUTH_TOKEN`, `CORS_ORIGINS`, `FRONTEND_URL`).
-3. Deploy **Frontend** on **Cloudflare Pages** (`npm ci && npm run build` -> `dist/`) pointing `VITE_API_BASE_URL` to your Render backend URL.
-4. Deploy the **Cloudflare Cron Worker**:
-   ```bash
-   cd deployment/cloudflare/reminder-cron
-   npx wrangler secret put REMINDER_WORKER_SECRET
-   npx wrangler deploy
-   ```
-5. Register Telegram's push webhook **once** to your permanent Render HTTPS URL:
-   ```bash
-   python -m app.workers.telegram_webhook set https://<your-render-backend>.onrender.com
-   ```
-
-Full operations & backup/recovery runbooks: [docs/deployment.md](docs/deployment.md).
-
----
-
-### 4. Manual Local Development (Without Docker)
+After deploying Render, register your permanent HTTPS webhook **once**:
 
 ```bash
-# 1. Environment (set AI_PROVIDER=mock and AI_MODEL=mock-model for offline dev)
-cp .env.example .env
-
-# 2. PostgreSQL & Backend
-docker compose -f deployment/docker-compose.yml up -d postgres
-cd backend
-uv sync --python 3.12
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
-
-# 3. Frontend (in another terminal)
-cd frontend
-npm install
-npm run dev
-```
-
-## Full Verification Commands
-
-```bash
-# Backend static checks, unit tests, and MCP contract tests
-cd backend
-uv run ruff format --check app tests migrations
-uv run ruff check app tests migrations
-uv run mypy app tests
-uv run pytest -v tests/unit tests/contract
-
-# Backend PostgreSQL integration tests (requires running PostgreSQL)
-RUN_POSTGRES_INTEGRATION=1 DATABASE_TEST_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/personal_ai_test uv run pytest -v tests/integration
-
-# Frontend checks, unit tests, and production build
-cd frontend
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run build
+python -m app.workers.telegram_webhook set https://<your-render-service>.onrender.com
 ```

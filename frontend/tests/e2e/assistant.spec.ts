@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const API_BASE = process.env.PLAYWRIGHT_API_URL ?? "http://127.0.0.1:8000";
+const WALKTHROUGH_MODE = process.env.RECORD_WALKTHROUGH === "1";
+
+async function walkthroughPause(page: Page, ms = 1100): Promise<void> {
+  if (WALKTHROUGH_MODE) {
+    await page.waitForTimeout(ms);
+  }
+}
 
 test.describe("Personal AI Assistant E2E", () => {
   test("authentication guards, invalid credentials, and full feature flow", async ({
@@ -54,22 +61,26 @@ test.describe("Personal AI Assistant E2E", () => {
     ).toBeVisible();
     await expect(page.getByText(/healthy/i)).toBeVisible();
     await expect(page.getByText(/your workspace is empty/i)).toBeVisible();
+    await walkthroughPause(page, 1200);
 
     // 4. Task management: create, edit, priority change, search, filter, complete, delete dialog
-    await page.goto("/tasks");
+    await page.getByRole("link", { name: /^tasks$/i }).click();
     await page.getByRole("button", { name: /create task/i }).click();
     await page.getByLabel(/^title$/i).fill("Prepare project documentation");
     await page.getByLabel(/^priority$/i).selectOption("high");
+    await walkthroughPause(page, 700);
     await page.getByRole("button", { name: /save task/i }).click();
 
     await expect(
       page.getByRole("heading", { name: "Prepare project documentation" }),
     ).toBeVisible();
+    await walkthroughPause(page, 1000);
 
     // Edit task
     await page.getByRole("button", { name: /^edit$/i }).click();
     await page.getByLabel(/edit title/i).fill("Prepare final architecture docs");
     await page.getByLabel(/edit priority/i).selectOption("urgent");
+    await walkthroughPause(page, 700);
     await page.getByRole("button", { name: /update task/i }).click();
     await expect(
       page.getByRole("heading", { name: "Prepare final architecture docs" }),
@@ -78,6 +89,7 @@ test.describe("Personal AI Assistant E2E", () => {
 
     // Search & filter
     await page.getByLabel(/search tasks/i).fill("architecture");
+    await walkthroughPause(page, 700);
     await expect(
       page.getByRole("heading", { name: "Prepare final architecture docs" }),
     ).toBeVisible();
@@ -86,6 +98,7 @@ test.describe("Personal AI Assistant E2E", () => {
     // Complete task
     await page.getByRole("button", { name: /complete task/i }).click();
     await expect(page.getByText("completed", { exact: true })).toBeVisible();
+    await walkthroughPause(page, 1000);
 
     // Create second task to test cancel deletion + confirmed deletion
     await page.getByRole("button", { name: /create task/i }).click();
@@ -99,6 +112,7 @@ test.describe("Personal AI Assistant E2E", () => {
     const deleteButtons = page.getByRole("button", { name: /^delete$/i });
     await deleteButtons.first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    await walkthroughPause(page, 800);
     await page.getByRole("button", { name: /^cancel$/i }).click();
     await expect(
       page.getByRole("heading", { name: "Temporary scratch task" }),
@@ -116,18 +130,21 @@ test.describe("Personal AI Assistant E2E", () => {
     await expect(
       page.getByRole("heading", { name: "Temporary scratch task" }),
     ).not.toBeVisible();
+    await walkthroughPause(page, 900);
 
     // 5. Reminders: validation + create + edit time + cancel reminder
-    await page.goto("/reminders");
+    await page.getByRole("link", { name: /^reminders$/i }).click();
     await page.getByLabel(/reminder message/i).fill("Submit weekly update");
     await page.getByRole("button", { name: /schedule reminder/i }).click();
     await expect(page.getByRole("alert")).toContainText(/scheduled date and time/i);
 
     await page.getByLabel(/scheduled time/i).fill("2026-12-28T10:30");
+    await walkthroughPause(page, 700);
     await page.getByRole("button", { name: /schedule reminder/i }).click();
     await expect(
       page.getByRole("heading", { name: "Submit weekly update" }),
     ).toBeVisible();
+    await walkthroughPause(page, 1000);
 
     await page.getByRole("button", { name: /edit time/i }).click();
     await page.getByLabel(/new scheduled time/i).fill("2026-12-28T12:00");
@@ -137,38 +154,47 @@ test.describe("Personal AI Assistant E2E", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: /cancel reminder/i }).click();
+    await walkthroughPause(page, 700);
     await page
       .getByRole("dialog")
       .getByRole("button", { name: /confirm cancel/i })
       .click();
     await expect(page.getByText("cancelled", { exact: true })).toBeVisible();
+    await walkthroughPause(page, 900);
 
     // 6. Assistant chat + tool activity + history after refresh
-    await page.goto("/assistant");
+    await page.getByRole("link", { name: /^assistant$/i }).click();
     await page.getByLabel(/message assistant/i).fill("list tasks");
+    await walkthroughPause(page, 700);
     await page.getByRole("button", { name: /^send$/i }).click();
 
     await expect(page.getByTestId("tool-activity-badges")).toContainText("list_tasks");
     await expect(page.getByText(/mock assistant response/i)).toBeVisible();
+    await walkthroughPause(page, 1400);
 
     await page.reload();
     await expect(page.getByText("list tasks")).toBeVisible();
+    await walkthroughPause(page, 900);
 
     // 7. Agent activity & settings & persistence after refresh
-    await page.goto("/activity");
+    await page.getByRole("link", { name: /^activity$/i }).click();
     await expect(page.getByText(/mock \/ mock-model/i)).toBeVisible();
+    await walkthroughPause(page, 1300);
 
-    await page.goto("/settings");
+    await page.getByRole("link", { name: /^settings$/i }).click();
     await page.getByRole("button", { name: /generate telegram link code/i }).click();
     await expect(page.getByText(/\/link LINK-/i)).toBeVisible();
+    await walkthroughPause(page, 1100);
 
     await page.getByLabel(/memory content/i).fill("Prefer morning briefings");
     await page.getByRole("button", { name: /save memory/i }).click();
     await expect(page.getByText("Prefer morning briefings")).toBeVisible();
+    await walkthroughPause(page, 1100);
 
     // 8. Dashboard reflects persisted task counts
-    await page.goto("/");
+    await page.getByRole("link", { name: /^dashboard$/i }).click();
     await expect(page.getByTestId("metric-tasks-completed")).toHaveText("1");
+    await walkthroughPause(page, 1500);
 
     // 9. Cross-user API isolation check from browser token
     const token = await page.evaluate(() =>
