@@ -23,6 +23,14 @@ Modular-monolith **Personal AI Assistant** built with **Clean Architecture**, **
 
 ## Complete Setup Guide (Local Docker -> Two-Way Telegram)
 
+### Step 0: Create a Telegram Bot (`@BotFather`)
+
+1. Open Telegram, search for **`@BotFather`** (verified blue tick), and send **`/newbot`**.
+2. Enter a display **name** (e.g., `My Personal AI Assistant`) and a unique **username** ending in `bot` (e.g., `my_pa_helper_bot`).
+3. Copy the **HTTP API token** `@BotFather` gives you (format: `123456789:ABCdef...`) and paste it into `TELEGRAM_BOT_TOKEN` in `.env` below. *(Never commit or share this token.)*
+4. Once Docker starts (Step 2), the backend automatically creates a Cloudflare HTTPS tunnel, registers your bot's webhook (`POST /api/v1/telegram/webhook`) with `TELEGRAM_WEBHOOK_SECRET`, and verifies it—no manual ngrok/webhook setup needed.
+5. In the Web UI (**Settings**), generate a one-time link code and send `/link <CODE>` to your new bot to pair your Telegram account with your workspace.
+
 ### Step 1: Configure `.env`
 
 ```bash
