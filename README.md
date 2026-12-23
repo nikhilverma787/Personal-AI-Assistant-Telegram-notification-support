@@ -74,7 +74,16 @@ docker compose --profile tunnel up --build -d
    - `"Remind me in 2 minutes to check Telegram alert"` -> receives formatted `⏰ Reminder:` notification
    - `"Delete my verify setup task"` -> reply `YES` or `NO` in Telegram
 
-*(Optional test user seed: `docker compose exec backend python -m app.workers.seed` -> creates `nikhil@example.com` / `DemoPassword123!`.)*
+### Test User Credentials (Local Development)
+
+Seed the single test user into your local database (empty workspace, no pre-seeded clutter):
+
+```bash
+docker compose exec backend python -m app.workers.seed
+```
+
+- **Email**: `nikhil@example.com`
+- **Password**: `DemoPassword123!`
 
 ---
 
