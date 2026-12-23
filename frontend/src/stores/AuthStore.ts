@@ -85,7 +85,9 @@ export class AuthStore {
     } catch (error) {
       runInAction(() => {
         if (epoch !== this.sessionEpoch) return;
-        const isAuthFailure = error instanceof ApiClientError && error.status === 401;
+        const isAuthFailure =
+          error instanceof ApiClientError &&
+          (error.status === 401 || error.status === 403);
         if (isAuthFailure && this.token) {
           this.logout();
           return;

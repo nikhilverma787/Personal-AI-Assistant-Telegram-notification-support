@@ -71,6 +71,10 @@ test.describe("Personal AI Assistant E2E", () => {
     await walkthroughPause(page, 800);
     await page.getByRole("button", { name: /create account/i }).click();
 
+    // Redirects back to the originally requested protected route (/tasks)
+    await expect(page).toHaveURL(/\/tasks$/);
+    await walkthroughPause(page, 800);
+    await page.getByRole("link", { name: /^dashboard$/i }).click();
     await expect(page).toHaveURL(/\/$/);
     await expect(
       page.getByRole("heading", { name: /dashboard overview/i }),
