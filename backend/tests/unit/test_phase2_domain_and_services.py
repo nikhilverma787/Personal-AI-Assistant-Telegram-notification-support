@@ -263,17 +263,73 @@ class _InMemoryAgentRunRepo:
 
 class _InMemoryTelegramRepo:
     def __init__(self) -> None:
-        self.updates: set[int] = set()
+        self.updates: dict[int, str] = {}
+        self.attempts: dict[int, int] = {}
+        self.claimed_at: dict[int, datetime] = {}
+        self.next_attempt_at: dict[int, datetime] = {}
         self.codes: dict[str, tuple[uuid.UUID, datetime, datetime | None]] = {}
 
-    async def mark_update_processed(self, *, update_id: int, telegram_user_id: int | None) -> bool:
-        if update_id in self.updates:
+    async def claim_update(
+        self,
+        *,
+        update_id: int,
+        telegram_user_id: int | None,
+        now: datetime,
+        max_attempts: int,
+    ) -> bool:
+        state = self.updates.get(update_id)
+        stale = self.claimed_at.get(update_id, now) < now - timedelta(minutes=5)
+        retryable = state == "failed" and self.attempts.get(update_id, 0) < max_attempts
+        retryable = retryable and self.next_attempt_at.get(update_id, now) <= now
+        expired = state == "processing" and stale and self.attempts.get(update_id, 0) < max_attempts
+        if state in {"completed", "dead_letter"} or not (state is None or retryable or expired):
             return False
-        self.updates.add(update_id)
+        self.updates[update_id] = "processing"
+        self.attempts[update_id] = self.attempts.get(update_id, 0) + 1
+        self.claimed_at[update_id] = now
+        self.next_attempt_at.pop(update_id, None)
         return True
 
-    async def get_last_processed_update_id(self) -> int | None:
-        return max(self.updates) if self.updates else None
+    async def get_update_status(self, *, update_id: int) -> str | None:
+        return self.updates.get(update_id)
+
+    async def complete_update(self, *, update_id: int, processed_at: datetime) -> None:
+        self.updates[update_id] = "completed"
+
+    async def fail_update(self, *, update_id: int, failed_at: datetime, max_attempts: int) -> bool:
+        final_failure = self.attempts.get(update_id, 0) >= max_attempts
+        self.updates[update_id] = "dead_letter" if final_failure else "failed"
+        if final_failure:
+            self.next_attempt_at.pop(update_id, None)
+        else:
+            self.next_attempt_at[update_id] = failed_at + timedelta(
+                seconds=min(60 * self.attempts[update_id], 900)
+            )
+        return final_failure
+
+    async def get_next_update_offset(self, *, now: datetime, max_attempts: int) -> int | None:
+        stale_before = now - timedelta(minutes=5)
+        for update_id, state in list(self.updates.items()):
+            if (
+                state == "processing"
+                and self.claimed_at[update_id] < stale_before
+                and self.attempts[update_id] >= max_attempts
+            ):
+                self.updates[update_id] = "dead_letter"
+        pending = [
+            update_id
+            for update_id, state in self.updates.items()
+            if state == "processing"
+            or (state == "failed" and self.attempts[update_id] < max_attempts)
+        ]
+        if pending:
+            return min(pending)
+        terminal = [
+            update_id
+            for update_id, state in self.updates.items()
+            if state in {"completed", "dead_letter"}
+        ]
+        return max(terminal) + 1 if terminal else None
 
     async def create_link_code(
         self, *, code: str, user_id: uuid.UUID, expires_at: datetime
@@ -289,6 +345,52 @@ class _InMemoryTelegramRepo:
             return None
         self.codes[code.strip()] = (uid, exp, now)
         return uid
+
+
+@pytest.mark.asyncio
+async def test_telegram_poll_offset_retries_failed_updates_before_acknowledging_later_ones() -> (
+    None
+):
+    repo = _InMemoryTelegramRepo()
+    now = datetime.now(tz=UTC)
+    max_attempts = 3
+
+    assert await repo.claim_update(
+        update_id=100,
+        telegram_user_id=1,
+        now=now,
+        max_attempts=max_attempts,
+    )
+    assert not await repo.fail_update(
+        update_id=100,
+        failed_at=now,
+        max_attempts=max_attempts,
+    )
+
+    assert await repo.claim_update(
+        update_id=101,
+        telegram_user_id=1,
+        now=now,
+        max_attempts=max_attempts,
+    )
+    await repo.complete_update(update_id=101, processed_at=now)
+    assert await repo.get_next_update_offset(now=now, max_attempts=max_attempts) == 100
+
+    for attempt in range(2, max_attempts + 1):
+        assert await repo.claim_update(
+            update_id=100,
+            telegram_user_id=1,
+            now=now + timedelta(minutes=attempt * 2),
+            max_attempts=max_attempts,
+        )
+        is_final = await repo.fail_update(
+            update_id=100,
+            failed_at=now + timedelta(minutes=attempt * 2),
+            max_attempts=max_attempts,
+        )
+
+    assert is_final
+    assert await repo.get_next_update_offset(now=now, max_attempts=max_attempts) == 102
 
 
 class _FakeUnitOfWork:

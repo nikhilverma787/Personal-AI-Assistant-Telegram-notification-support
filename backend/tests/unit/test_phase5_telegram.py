@@ -15,11 +15,17 @@ from app.application.services.assistant_service import AssistantService
 from app.application.services.telegram_service import TelegramService
 from app.core.config import Settings
 from app.core.dependencies import get_telegram_service
-from app.core.exceptions import TelegramDeliveryError
+from app.core.exceptions import TelegramDeliveryError, ValidationError
 from app.domain.users.entities import User
 from app.infrastructure.ai.mock import MockAIProvider
 from app.infrastructure.telegram.client import NoopTelegramClient, TelegramBotClient
 from app.main import create_app
+from app.workers.telegram_webhook import (
+    build_webhook_url,
+    delete_telegram_webhook,
+    get_telegram_webhook_info,
+    set_telegram_webhook,
+)
 from tests.unit.test_phase4_agent import _FullFakeUnitOfWork
 
 
@@ -227,7 +233,7 @@ async def test_telegram_account_linking_dedup_and_agent_execution() -> None:
 
 
 @pytest.mark.asyncio
-async def test_telegram_sync_link_from_updates() -> None:
+async def test_telegram_sync_link_falls_back_to_polling_locally() -> None:
     uow = _FullFakeUnitOfWork()
     user_id = uuid.uuid4()
     async with uow:
@@ -379,3 +385,95 @@ async def test_telegram_poll_updates_and_two_way_confirmation() -> None:
         )
         assert ok.status_code == 200
         assert ok.json()["fetched"] == 0
+
+
+@pytest.mark.asyncio
+async def test_telegram_webhook_returns_503_for_error_and_retry_later() -> None:
+    settings = Settings(
+        app_env="test",
+        secret_key=SecretStr("phase5-webhook-503-secret-at-least-32-chars"),
+        ai_provider="mock",
+        ai_model="mock-model",
+        telegram_webhook_secret=SecretStr("tg-webhook-secret-503"),
+        mcp_enabled=False,
+    )
+    app = create_app(settings)
+    uow = _FullFakeUnitOfWork()
+    user_id = uuid.uuid4()
+    async with uow:
+        await uow.users.create(
+            User(id=user_id, email="retry@example.com", password_hash="hash", telegram_id=4321)
+        )
+        await uow.commit()
+
+    class _FailingAssistantService(AssistantService):
+        async def handle_message(self, **kwargs: object) -> object:  # type: ignore[override]
+            raise RuntimeError("transient downstream failure")
+
+    tg_service = TelegramService(
+        uow=uow,
+        telegram_client=NoopTelegramClient(),
+        assistant_service=_FailingAssistantService(uow=uow, ai_provider=MockAIProvider()),
+    )
+    app.dependency_overrides[get_telegram_service] = lambda: tg_service
+
+    payload = {
+        "update_id": 7001,
+        "message": {
+            "message_id": 10,
+            "chat": {"id": 4321},
+            "from": {"id": 4321},
+            "text": "List my tasks",
+        },
+    }
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        first = await client.post(
+            "/api/v1/telegram/webhook",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "tg-webhook-secret-503"},
+            json=payload,
+        )
+        assert first.status_code == 503
+
+        immediate_retry = await client.post(
+            "/api/v1/telegram/webhook",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "tg-webhook-secret-503"},
+            json=payload,
+        )
+        assert immediate_retry.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_telegram_webhook_registration_helpers() -> None:
+    assert (
+        build_webhook_url("https://demo.trycloudflare.com/")
+        == "https://demo.trycloudflare.com/api/v1/telegram/webhook"
+    )
+    with pytest.raises(ValidationError, match="https://"):
+        build_webhook_url("http://insecure.example.com")
+
+    requests_seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(str(request.url))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    transport = httpx.MockTransport(handler)
+    set_res = await set_telegram_webhook(
+        bot_token="bot-token",
+        public_base_url="https://demo.trycloudflare.com",
+        secret_token="webhook-secret",
+        transport=transport,
+    )
+    info_res = await get_telegram_webhook_info(bot_token="bot-token", transport=transport)
+    del_res = await delete_telegram_webhook(bot_token="bot-token", transport=transport)
+
+    assert set_res["ok"] is True
+    assert info_res["ok"] is True
+    assert del_res["ok"] is True
+    assert any(u.endswith("/setWebhook") for u in requests_seen)
+    assert any(u.endswith("/getWebhookInfo") for u in requests_seen)
+    assert any(u.endswith("/deleteWebhook") for u in requests_seen)

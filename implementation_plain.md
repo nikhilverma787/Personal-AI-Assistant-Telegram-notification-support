@@ -987,6 +987,10 @@ Additional requirements:
 - Do not hold database locks while calling Telegram.
 - Use a unique idempotency key for each delivery.
 - Persist the result after sending.
+- Delivery is at-least-once: Telegram and PostgreSQL cannot participate in one atomic
+  transaction, so a crash after Telegram accepts a message but before persistence can cause
+  a retry and duplicate notification. Database idempotency protects delivery records, not
+  the external Telegram side effect.
 - Retry transient errors with bounded backoff.
 - Mark permanent errors appropriately.
 - Recover reminders left in processing after a worker crash.
@@ -1029,7 +1033,8 @@ Requirements:
 - Handle rate limits.
 - Retry transient failures.
 - Persist permanent failures.
-- Avoid duplicate side effects.
+- Deduplicate incoming updates and make side effects retry-safe where possible. Telegram
+  message sends remain at-least-once across ambiguous network or process failures.
 
 Telegram messages and dashboard messages should use the same application and agent services.
 
@@ -1096,7 +1101,7 @@ ApplicationError
 | Database error | Rollback and log correlation ID |
 | Telegram timeout | Bounded retry |
 | Duplicate update | Ignore safely |
-| Duplicate reminder | Prevent duplicate delivery |
+| Duplicate reminder | Use database idempotency and bounded retries; Telegram delivery remains at-least-once |
 | MCP authentication failure | Return unauthorised |
 | Cross-user resource access | Safe not-found/denial |
 | Unexpected exception | Log internally, return generic error |
@@ -1971,7 +1976,8 @@ The application is not MVP-complete until:
 - [ ] React dashboard works.
 - [ ] Reminders persist in PostgreSQL.
 - [ ] Reminder dispatch works independently of an in-process scheduler.
-- [ ] Duplicate reminder delivery is prevented.
+- [ ] Reminder retries and delivery records are idempotent; the documented at-least-once
+      delivery limitation is accepted.
 - [ ] Gemini provider works.
 - [ ] Groq provider works.
 - [ ] Provider switching uses environment configuration.

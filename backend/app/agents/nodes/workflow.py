@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Sequence
@@ -588,11 +589,13 @@ class AgentWorkflowNodes:
 
         results = state.get("accumulated_tool_results") or state.get("tool_results") or []
         if not results:
-            reply = state.get("direct_reply") or "How can I help you with your tasks or reminders?"
+            raw_reply = (
+                state.get("direct_reply") or "How can I help you with your tasks or reminders?"
+            )
             status_val = "failed" if state.get("error_code") else "completed"
             return {
                 "steps_executed": steps,
-                "final_response": reply,
+                "final_response": _clean_plain_reply(raw_reply),
                 "run_status": status_val,
             }
 
@@ -616,7 +619,7 @@ class AgentWorkflowNodes:
         if state.get("direct_reply") and not state.get("tool_results"):
             return {
                 "steps_executed": steps,
-                "final_response": str(state["direct_reply"]),
+                "final_response": _clean_plain_reply(str(state["direct_reply"])),
                 "run_status": "completed",
             }
 
@@ -639,8 +642,11 @@ class AgentWorkflowNodes:
         summary_system = ChatMessage(
             role="system",
             content=(
-                "Summarise verified tool results accurately and concisely. "
-                f"Display all dates and times in the user's timezone ({user_tz})."
+                "Summarise verified tool results clearly in clean plain text. "
+                f"Display all dates and times in the user's timezone ({user_tz}). "
+                "Do NOT use Markdown syntax (no **bold**, *italics*, * bullets, or # headings). "
+                "For task or reminder lists, use numbered items (1., 2., ...) with concise "
+                "single-line details (Status, Priority, Due/Scheduled) and omit empty/None fields."
             ),
         )
         estimated_in = estimate_messages_tokens([summary_system, summary_msg])
@@ -649,7 +655,7 @@ class AgentWorkflowNodes:
                 messages=[summary_system, summary_msg],
                 tools=(),
             )
-            final_text = composed.content or _fallback_tool_summary(results)
+            final_text = _clean_plain_reply(composed.content) or _fallback_tool_summary(results)
             input_tokens, output_tokens, total_tokens = accumulate_token_usage(
                 prior_input=input_tokens,
                 prior_output=output_tokens,
@@ -713,6 +719,14 @@ class AgentWorkflowNodes:
             await self._uow.commit()
 
         return {"steps_executed": steps}
+
+
+def _clean_plain_reply(text: str) -> str:
+    """Strip raw Markdown formatting so plain-text Telegram and Web chat read cleanly."""
+    cleaned = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
+    cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"^(\s*)\*\s+", r"\1• ", cleaned, flags=re.MULTILINE)
+    return cleaned.strip()
 
 
 def _fallback_tool_summary(results: Sequence[dict[str, Any]]) -> str:

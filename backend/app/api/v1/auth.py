@@ -71,5 +71,5 @@ async def sync_telegram_link(
     current_user: UserDTO = Depends(get_current_user),
     telegram_service: TelegramService = Depends(get_telegram_service),
 ) -> UserDTO:
-    """Sync pending /link <CODE> messages from Telegram getUpdates for local linking."""
+    """Refresh the linked profile through webhook processing or local polling fallback."""
     return await telegram_service.sync_link_from_updates(current_user.id)

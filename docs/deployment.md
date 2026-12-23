@@ -26,15 +26,14 @@
    - Build command: `npm ci && npm run build` (root: `frontend`).
    - Output directory: `dist`.
    - Set `VITE_API_BASE_URL=https://<your-render-backend>`.
-5. **Register Telegram Webhook & Link User**:
+5. **Register Telegram Push Webhook & Link User**:
+   With a public HTTPS domain (production) or a local tunnel (`docker compose --profile tunnel up -d` or `cloudflared tunnel --url http://localhost:8000`), register Telegram's push webhook once (zero polling load):
    ```bash
-   curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
-     -H "Content-Type: application/json" \
-     -d '{"url": "https://<your-render-backend>/api/v1/telegram/webhook", "secret_token": "'"${TELEGRAM_WEBHOOK_SECRET}"'"}'
+   docker compose exec backend python -m app.workers.telegram_webhook set https://<your-public-domain>
    ```
    Verify webhook status:
    ```bash
-   curl "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"
+   docker compose exec backend python -m app.workers.telegram_webhook info
    ```
    Then open **Settings** in the dashboard, click **Generate Telegram link code**, and send `/link <CODE>` to your bot in Telegram. Reminder notifications scheduled in the dashboard or assistant will be dispatched automatically by the Cloudflare Cron Worker (or by the `reminder-scheduler` container in `docker compose up --build`).
 6. **Deploy Cloudflare Cron Worker**:

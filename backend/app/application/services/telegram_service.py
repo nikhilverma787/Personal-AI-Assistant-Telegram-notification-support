@@ -26,6 +26,7 @@ from app.core.exceptions import (
 from app.domain.conversations.entities import Channel
 
 logger = logging.getLogger("app.telegram.service")
+MAX_UPDATE_ATTEMPTS = 5
 
 
 class TelegramService:
@@ -67,23 +68,92 @@ class TelegramService:
     async def handle_webhook_update(
         self, update: TelegramWebhookUpdate
     ) -> TelegramWebhookResultDTO:
-        """Deduplicate update_id, resolve linked user, and route through AssistantService."""
+        """Claim an update, process it, then persist success or make it retryable."""
         tg_user_id = (
             update.message.from_user.id if update.message and update.message.from_user else None
         )
+        now = datetime.now(tz=UTC)
 
         async with self._uow:
-            is_new = await self._uow.telegram.mark_update_processed(
+            claimed = await self._uow.telegram.claim_update(
                 update_id=update.update_id,
                 telegram_user_id=tg_user_id,
+                now=now,
+                max_attempts=MAX_UPDATE_ATTEMPTS,
             )
             await self._uow.commit()
 
-        if not is_new:
+        if not claimed:
+            async with self._uow:
+                update_status = await self._uow.telegram.get_update_status(
+                    update_id=update.update_id
+                )
+            waiting_to_retry = update_status in {"processing", "failed"}
             return TelegramWebhookResultDTO(
-                status="duplicate_ignored",
-                detail=f"Update {update.update_id} already processed.",
+                status="retry_later" if waiting_to_retry else "duplicate_ignored",
+                detail=(
+                    f"Update {update.update_id} is not ready to retry yet."
+                    if waiting_to_retry
+                    else f"Update {update.update_id} is already terminal."
+                ),
             )
+
+        try:
+            outcome = await self._process_webhook_update(update)
+        except Exception:
+            async with self._uow:
+                final_failure = await self._uow.telegram.fail_update(
+                    update_id=update.update_id,
+                    failed_at=datetime.now(tz=UTC),
+                    max_attempts=MAX_UPDATE_ATTEMPTS,
+                )
+                await self._uow.commit()
+            if final_failure and update.message is not None:
+                await self._safe_send(
+                    chat_id=update.message.chat.id,
+                    text=(
+                        "Sorry, I couldn't process that message after several attempts. "
+                        "Please try again."
+                    ),
+                )
+            raise
+
+        async with self._uow:
+            if outcome.status == "error":
+                final_failure = await self._uow.telegram.fail_update(
+                    update_id=update.update_id,
+                    failed_at=datetime.now(tz=UTC),
+                    max_attempts=MAX_UPDATE_ATTEMPTS,
+                )
+            else:
+                final_failure = False
+                await self._uow.telegram.complete_update(
+                    update_id=update.update_id,
+                    processed_at=datetime.now(tz=UTC),
+                )
+            await self._uow.commit()
+        if final_failure:
+            if update.message is not None:
+                await self._safe_send(
+                    chat_id=update.message.chat.id,
+                    text=(
+                        "Sorry, I couldn't process that message after several attempts. "
+                        "Please try again."
+                    ),
+                )
+            return TelegramWebhookResultDTO(
+                status="failed_final",
+                detail=f"Update {update.update_id} reached the retry limit.",
+            )
+        return outcome
+
+    async def _process_webhook_update(
+        self, update: TelegramWebhookUpdate
+    ) -> TelegramWebhookResultDTO:
+        """Resolve and handle the update after its durable processing claim."""
+        tg_user_id = (
+            update.message.from_user.id if update.message and update.message.from_user else None
+        )
 
         if update.message is None or not update.message.text or tg_user_id is None:
             return TelegramWebhookResultDTO(status="ignored", detail="No text message payload.")
@@ -162,36 +232,32 @@ class TelegramService:
                 "Telegram assistant execution failed",
                 extra={"chat_id": chat_id, "exception_type": type(exc).__name__},
             )
-            await self._safe_send(
-                chat_id=chat_id,
-                text=(
-                    "Sorry, I encountered an internal error processing that message. "
-                    "Please try again."
-                ),
-            )
             return TelegramWebhookResultDTO(status="error", detail=type(exc).__name__)
         await self._safe_send(chat_id=chat_id, text=agent_result.response)
         return TelegramWebhookResultDTO(status="processed", detail=str(agent_result.agent_run_id))
 
     async def sync_link_from_updates(self, user_id: uuid.UUID) -> UserDTO:
-        """Poll Telegram getUpdates for a valid /link command and link this user."""
+        """Refresh a webhook-linked profile or poll once for local development without a poller."""
         async with self._uow:
-            user = await self._uow.users.get_by_id(user_id)
-            if user is None:
+            refreshed = await self._uow.users.get_by_id(user_id)
+            if refreshed is None:
                 raise ResourceNotFoundError("User account not found.")
-            last_id = await self._uow.telegram.get_last_processed_update_id()
-
-        if user.telegram_id is None:
-            raw_updates = await self._telegram_client.fetch_updates(
-                offset=(last_id + 1) if last_id is not None else None
+            is_linked = refreshed.telegram_id is not None
+            offset = await self._uow.telegram.get_next_update_offset(
+                now=datetime.now(tz=UTC),
+                max_attempts=MAX_UPDATE_ATTEMPTS,
             )
+            await self._uow.commit()
+
+        if not is_linked:
+            raw_updates = await self._telegram_client.fetch_updates(offset=offset)
             for raw in raw_updates:
                 try:
                     parsed = TelegramWebhookUpdate.model_validate(raw)
                 except Exception:
                     continue
-                msg_text = (parsed.message.text or "").strip() if parsed.message else ""
-                if msg_text.startswith("/link "):
+                text = (parsed.message.text or "").strip() if parsed.message else ""
+                if text.startswith("/link "):
                     await self.handle_webhook_update(parsed)
 
         async with self._uow:
@@ -200,8 +266,8 @@ class TelegramService:
                 raise ResourceNotFoundError("User account not found.")
             if refreshed.telegram_id is None:
                 raise ValidationError(
-                    "No matching /link code message found in Telegram yet. "
-                    "Send `/link <CODE>` to the bot in Telegram and try again."
+                    "Telegram has not delivered a matching link command yet. "
+                    "Send `/link <CODE>` to the bot, then retry."
                 )
             return UserDTO(
                 id=refreshed.id,
@@ -215,10 +281,14 @@ class TelegramService:
     async def poll_updates_once(self) -> TelegramPollResultDTO:
         """Poll pending Telegram updates incrementally and route two-way messages."""
         async with self._uow:
-            last_id = await self._uow.telegram.get_last_processed_update_id()
+            offset = await self._uow.telegram.get_next_update_offset(
+                now=datetime.now(tz=UTC),
+                max_attempts=MAX_UPDATE_ATTEMPTS,
+            )
+            await self._uow.commit()
 
         raw_updates = await self._telegram_client.fetch_updates(
-            offset=(last_id + 1) if last_id is not None else None,
+            offset=offset,
         )
         processed = 0
         duplicates = 0

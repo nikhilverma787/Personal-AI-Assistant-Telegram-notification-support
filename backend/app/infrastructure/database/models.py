@@ -250,9 +250,16 @@ class TelegramUpdateModel(Base):
 
     update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="processing")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class TelegramLinkCodeModel(Base):

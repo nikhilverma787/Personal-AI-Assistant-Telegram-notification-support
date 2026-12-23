@@ -147,10 +147,20 @@ class AgentRunRepository(Protocol):
 class TelegramRepository(Protocol):
     """Persistence contract for Telegram update deduplication and linking codes."""
 
-    async def mark_update_processed(
-        self, *, update_id: int, telegram_user_id: int | None
+    async def claim_update(
+        self,
+        *,
+        update_id: int,
+        telegram_user_id: int | None,
+        now: datetime,
+        max_attempts: int,
     ) -> bool: ...
-    async def get_last_processed_update_id(self) -> int | None: ...
+    async def get_update_status(self, *, update_id: int) -> str | None: ...
+    async def complete_update(self, *, update_id: int, processed_at: datetime) -> None: ...
+    async def fail_update(
+        self, *, update_id: int, failed_at: datetime, max_attempts: int
+    ) -> bool: ...
+    async def get_next_update_offset(self, *, now: datetime, max_attempts: int) -> int | None: ...
     async def create_link_code(
         self, *, code: str, user_id: uuid.UUID, expires_at: datetime
     ) -> None: ...

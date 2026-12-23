@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from app.application.dto.telegram import TelegramWebhookResultDTO, TelegramWebhookUpdate
 from app.application.services.telegram_service import TelegramService
@@ -36,4 +36,10 @@ async def telegram_webhook(
     ):
         raise PermissionDeniedError("Invalid Telegram webhook secret token.")
 
-    return await telegram_service.handle_webhook_update(payload)
+    result = await telegram_service.handle_webhook_update(payload)
+    if result.status in {"error", "retry_later"}:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram update processing failed; retry the update.",
+        )
+    return result

@@ -552,3 +552,35 @@ async def test_agent_retries_when_planner_claims_action_without_tool() -> None:
         reminders = await uow.reminders.list_for_user(user_id)
     assert len(reminders) == 1
     assert reminders[0].title == "Call Alice"
+
+
+@pytest.mark.asyncio
+async def test_agent_cleans_markdown_formatting_for_plain_text_channels() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    async with uow:
+        await uow.tasks.create(Task(id=uuid.uuid4(), user_id=user_id, title="Verify formatting"))
+        await uow.commit()
+
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content=(
+                    "1. **Verify formatting**\n   * **Status:** Pending\n   * **Priority:** Medium"
+                ),
+                provider="mock",
+                model="mock-model",
+            )
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.TELEGRAM,
+        payload=ChatRequestInput(message="list tasks"),
+    )
+
+    assert "**" not in res.response
+    assert "* " not in res.response
+    assert "1. Verify formatting" in res.response
+    assert "• Status: Pending" in res.response

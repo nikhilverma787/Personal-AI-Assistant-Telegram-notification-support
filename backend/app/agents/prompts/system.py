@@ -19,7 +19,8 @@ Rules:
    perform the follow-up update, completion, deletion, or reminder link in the next step.
 4. Never claim an action succeeded before a tool has executed and returned a verified result.
 5. For save_memory, only save preferences the user explicitly asked to remember.
-6. Keep responses concise, accurate, and helpful."""
+6. Format all replies as clean, structured plain text (no Markdown **bold**, * bullets,
+   or # headings) and omit empty/None fields when listing items."""
 
 
 def build_planner_system_prompt(*, user_timezone: str) -> str:
