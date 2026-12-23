@@ -21,7 +21,9 @@ from app.application.interfaces.ai_provider import (
 )
 from app.core.exceptions import ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from app.infrastructure.ai.base import (
+    extract_upstream_error_detail,
     parse_retry_after_seconds,
+    sanitize_tool_schema,
     validate_model_and_capabilities,
 )
 
@@ -111,16 +113,22 @@ class GeminiProvider:
                         "retry_after_seconds": retry_after,
                     },
                 )
-                if attempt < self._max_retries and (retry_after is None or retry_after <= 0.2):
-                    await asyncio.sleep(retry_after or 0.05)
+                if attempt < self._max_retries and (retry_after is None or retry_after <= 2.0):
+                    await asyncio.sleep(retry_after if retry_after is not None else 0.05)
                     last_error = err
                     continue
                 raise err
 
             if response.status_code >= 500:
+                detail = extract_upstream_error_detail(response)
                 err_server = ProviderError(
-                    f"Gemini upstream returned status {response.status_code}.",
-                    details={"provider": "gemini", "status_code": response.status_code},
+                    f"Gemini upstream returned status {response.status_code}"
+                    + (f": {detail}" if detail else "."),
+                    details={
+                        "provider": "gemini",
+                        "status_code": response.status_code,
+                        "upstream_message": detail,
+                    },
                 )
                 if attempt < self._max_retries:
                     await asyncio.sleep(0.05 * (attempt + 1))
@@ -129,14 +137,27 @@ class GeminiProvider:
                 raise err_server
 
             if response.status_code >= 400:
+                detail = extract_upstream_error_detail(response)
                 raise ProviderError(
-                    f"Gemini rejected request with status {response.status_code}.",
-                    details={"provider": "gemini", "status_code": response.status_code},
+                    f"Gemini rejected request with status {response.status_code}"
+                    + (f": {detail}" if detail else "."),
+                    details={
+                        "provider": "gemini",
+                        "status_code": response.status_code,
+                        "upstream_message": detail,
+                    },
                 )
 
             latency_ms = int((time.perf_counter() - start) * 1000)
+            try:
+                parsed_body = response.json()
+            except ValueError as exc:
+                raise ProviderError(
+                    "Gemini returned invalid JSON response.",
+                    details={"provider": "gemini", "model": resolved_model},
+                ) from exc
             return self._parse_response(
-                data=response.json(),
+                data=parsed_body,
                 model=resolved_model,
                 latency_ms=latency_ms,
             )
@@ -161,16 +182,26 @@ class GeminiProvider:
             if msg.content:
                 parts.append({"text": msg.content})
             for tc in msg.tool_calls:
-                parts.append({"functionCall": {"name": tc.name, "args": tc.arguments}})
+                fc_part: dict[str, Any] = {"functionCall": {"name": tc.name, "args": tc.arguments}}
+                if tc.thought_signature:
+                    fc_part["thoughtSignature"] = tc.thought_signature
+                parts.append(fc_part)
             if msg.role == "tool":
-                parts = [
-                    {
-                        "functionResponse": {
-                            "name": msg.name or "tool",
-                            "response": {"result": msg.content},
-                        }
+                fr_part: dict[str, Any] = {
+                    "functionResponse": {
+                        "name": msg.name or "tool",
+                        "response": {"result": msg.content},
                     }
-                ]
+                }
+                if (
+                    contents
+                    and contents[-1]["role"] == "user"
+                    and all("functionResponse" in p for p in contents[-1]["parts"])
+                ):
+                    contents[-1]["parts"].append(fr_part)
+                else:
+                    contents.append({"role": "user", "parts": [fr_part]})
+                continue
             contents.append({"role": role, "parts": parts or [{"text": ""}]})
 
         body: dict[str, Any] = {"contents": contents}
@@ -183,12 +214,15 @@ class GeminiProvider:
                         {
                             "name": tool.name,
                             "description": tool.description,
-                            "parameters": _sanitize_schema_for_gemini(tool.parameters_schema),
+                            "parameters": sanitize_tool_schema(
+                                tool.parameters_schema, use_nullable=True
+                            ),
                         }
                         for tool in tools
                     ]
                 }
             ]
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
         return body
 
     @staticmethod
@@ -206,14 +240,16 @@ class GeminiProvider:
             )
 
         candidate = candidates[0]
-        content_obj = candidate.get("content", {})
-        parts = content_obj.get("parts", [])
+        content_obj = candidate.get("content") or {}
+        parts = content_obj.get("parts") or []
 
         text_segments: list[str] = []
         tool_calls: list[ToolCall] = []
 
         for part in parts:
             if not isinstance(part, dict):
+                continue
+            if part.get("thought") is True:
                 continue
             if "text" in part and isinstance(part["text"], str):
                 text_segments.append(part["text"])
@@ -233,26 +269,32 @@ class GeminiProvider:
                     parsed_args = raw_args
                 else:
                     raise ProviderError("Gemini returned non-object tool arguments.")
+                if not isinstance(parsed_args, dict):
+                    raise ProviderError("Gemini tool arguments must decode to a JSON object.")
 
+                sig = part.get("thoughtSignature")
                 tool_calls.append(
                     ToolCall(
                         id=str(uuid.uuid4()),
                         name=fn_call["name"],
                         arguments=parsed_args,
+                        thought_signature=sig if isinstance(sig, str) else None,
                     )
                 )
 
-        usage_raw = data.get("usageMetadata", {})
+        usage_raw = data.get("usageMetadata") or {}
         usage = TokenUsage(
             input_tokens=int(usage_raw.get("promptTokenCount", 0)),
             output_tokens=int(usage_raw.get("candidatesTokenCount", 0)),
             total_tokens=int(usage_raw.get("totalTokenCount", 0)),
         )
 
-        raw_finish = str(candidate.get("finishReason", "STOP")).upper()
+        raw_finish = str(candidate.get("finishReason") or "STOP").upper()
         finish_reason: FinishReason = "tool_calls" if tool_calls else "stop"
         if raw_finish == "MAX_TOKENS":
             finish_reason = "length"
+        elif raw_finish in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}:
+            finish_reason = "error"
 
         return AIResponse(
             content="\n".join(text_segments).strip(),
@@ -267,59 +309,4 @@ class GeminiProvider:
 
 def _sanitize_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
     """Convert Pydantic JSON Schema into Gemini OpenAPI-compatible parameter schema."""
-    defs = schema.get("$defs") or {}
-
-    def _resolve(node: Any) -> Any:
-        if not isinstance(node, dict):
-            return node
-
-        if "$ref" in node:
-            ref_name = str(node["$ref"]).rsplit("/", 1)[-1]
-            resolved = defs.get(ref_name, {})
-            merged = {**resolved, **{k: v for k, v in node.items() if k != "$ref"}}
-            return _resolve(merged)
-
-        if "anyOf" in node and isinstance(node["anyOf"], list):
-            non_null = [
-                opt
-                for opt in node["anyOf"]
-                if not (isinstance(opt, dict) and opt.get("type") == "null")
-            ]
-            chosen = non_null[0] if non_null else {"type": "string"}
-            resolved_choice = _resolve(chosen)
-            if isinstance(resolved_choice, dict):
-                result = dict(resolved_choice)
-                if "description" in node and "description" not in result:
-                    result["description"] = node["description"]
-                if len(non_null) < len(node["anyOf"]):
-                    result["nullable"] = True
-                return result
-            return resolved_choice
-
-        allowed_keys = (
-            "type",
-            "description",
-            "enum",
-            "properties",
-            "required",
-            "items",
-            "nullable",
-        )
-        cleaned: dict[str, Any] = {}
-        for key in allowed_keys:
-            if key not in node:
-                continue
-            val = node[key]
-            if key == "properties" and isinstance(val, dict):
-                cleaned["properties"] = {prop_k: _resolve(prop_v) for prop_k, prop_v in val.items()}
-            elif key == "items" and isinstance(val, dict):
-                cleaned["items"] = _resolve(val)
-            else:
-                cleaned[key] = val
-
-        if "type" not in cleaned and "properties" in cleaned:
-            cleaned["type"] = "object"
-        return cleaned
-
-    resolved_root = _resolve(schema)
-    return resolved_root if isinstance(resolved_root, dict) else {"type": "object"}
+    return sanitize_tool_schema(schema, use_nullable=True)

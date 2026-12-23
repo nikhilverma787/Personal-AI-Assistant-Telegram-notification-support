@@ -95,6 +95,7 @@ export interface Conversation {
   id: string;
   channel: "web" | "telegram";
   title: string;
+  pending_confirmation?: PendingToolCall[];
   created_at: string;
 }
 
@@ -135,4 +136,25 @@ export interface MemoryItem {
 export interface TelegramLinkCode {
   code: string;
   expires_at: string;
+}
+
+export interface KnowledgeDocument {
+  id: string;
+  user_id: string;
+  title: string;
+  source_type: string;
+  chunk_count: number;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeSearchHit {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  chunk_index: number;
+  content: string;
+  score: number;
+  match_type: string;
 }

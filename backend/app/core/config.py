@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # AI
     ai_provider: Literal["gemini", "groq", "mock"] = "gemini"
     ai_model: str = "gemini-2.5-flash"
+    embedding_model: str = "gemini-embedding-001"
     ai_timeout_seconds: float = Field(default=20.0, gt=0.1, le=120.0)
     ai_max_retries: int = Field(default=1, ge=0, le=5)
     ai_context_token_budget: int = Field(default=6000, ge=500, le=128000)
@@ -60,6 +61,7 @@ class Settings(BaseSettings):
     # Telegram
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
+    telegram_tunnel_metrics_url: str = ""
 
     # Frontend
     frontend_url: str = "http://localhost:5173"
@@ -72,6 +74,7 @@ class Settings(BaseSettings):
     # Reminder worker
     reminder_worker_secret: SecretStr | None = None
     reminder_batch_size: int = Field(default=50, ge=1, le=500)
+    embedded_reminder_scheduler: bool = False
 
     # Optional document storage
     storage_provider: str = ""
@@ -81,12 +84,14 @@ class Settings(BaseSettings):
     @field_validator("database_url", "database_test_url")
     @classmethod
     def validate_database_scheme(cls, value: str) -> str:
-        """Ensure PostgreSQL connection strings use a supported scheme."""
+        """Ensure PostgreSQL connection strings use the asyncpg driver."""
         stripped = value.strip()
         if not stripped.startswith(SUPPORTED_DB_SCHEMES):
             raise ValueError(
                 "Database URL must start with one of: " + ", ".join(SUPPORTED_DB_SCHEMES)
             )
+        if stripped.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + stripped.removeprefix("postgresql://")
         return stripped
 
     @property
@@ -153,6 +158,11 @@ def validate_startup_config(settings: Settings) -> None:
             )
         if not settings.cors_origins_list:
             raise ValueError("CORS_ORIGINS must define at least one origin in staging/production.")
+        if "*" in settings.cors_origins_list:
+            raise ValueError(
+                "CORS_ORIGINS must not contain '*' when credentials are enabled in "
+                "staging/production."
+            )
 
 
 @lru_cache(maxsize=1)

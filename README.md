@@ -14,8 +14,9 @@ Modular-monolith **Personal AI Assistant** built with **Clean Architecture**, **
 
 ## Core Architecture & Features
 
-- **Agentic LangGraph Workflow & Token Budget**: Multi-step tool chaining (`list_tasks -> complete_task`), context-window pruning (`ai_context_token_budget`), per-run token limits (`ai_run_token_budget`) visible in Chat & Activity, anti-hallucination action guard, confirmation gate for destructive actions, and plain-text output cleanup.
-- **Two-Way Telegram Push Webhook**: Instant messaging (`POST /api/v1/telegram/webhook`) with zero idle polling, durable PostgreSQL retry/dead-letter lifecycle, multi-turn conversation continuity, phone `YES`/`NO` confirmations, and timezone-aware reminder push alerts.
+- **Agentic LangGraph Workflow & Token Budget**: Multi-step tool chaining (`list_tasks -> complete_task`, `create_task -> create_reminder`), timezone-aware datetime & `relative_minutes` scheduling, 1-shot tool argument self-correction, context-window pruning (`ai_context_token_budget`), per-run token limits (`ai_run_token_budget`) visible in Chat & Activity, anti-hallucination action guard, confirmation gate for destructive actions, and plain-text output cleanup.
+- **Hybrid RAG & Multi-Tier Memory (`pgvector` + FTS RRF)**: Upload `.txt`, `.md`, `.csv`, `.json`, `.pdf` files or notes in **Knowledge Base**, chunked and indexed with `pgvector` HNSW cosine similarity + PostgreSQL full-text search fused via Reciprocal Rank Fusion (RRF), plus query-relevant memory retrieval and rolling episodic conversation summaries.
+- **Two-Way Telegram Push Webhook**: Instant messaging (`POST /api/v1/telegram/webhook`) with auto-synced Cloudflare dev tunnel, durable PostgreSQL retry/dead-letter lifecycle, multi-turn conversation continuity, phone `YES`/`NO` confirmations, and event-driven timezone-aware reminder push alerts.
 - **MCP & CI/CD**: Authenticated Streamable HTTP `/mcp` tool server and automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) running Ruff, Mypy, pytest specs (unit, contract, PostgreSQL integration), ESLint/TypeScript/Vitest, Playwright E2E specs, and Docker builds.
 
 ---
@@ -42,27 +43,26 @@ REMINDER_WORKER_SECRET=<random-hex-secret>    # python3 -c "import secrets; prin
 
 ### Step 2: Start Everything with 1 Docker Command
 
-Start PostgreSQL, Alembic migrations, FastAPI backend, React frontend, Reminder Scheduler, and the dev Cloudflare HTTPS tunnel:
+Start PostgreSQL, Alembic migrations, FastAPI backend, React frontend, Reminder Scheduler, and the dev Cloudflare HTTPS tunnel (which automatically detects the `trycloudflare.com` URL and registers your Telegram push webhook whenever `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` are set):
 
 ```bash
-docker compose --profile tunnel up --build -d
+docker compose up --build -d
 ```
 
-*(Prefix with `sudo` if required on your Linux host. In production on HTTPS, omit `--profile tunnel`.)*
+*(Prefix with `sudo` if required on your Linux host.)*
 
 - **Web Dashboard**: `http://localhost:5173` (or `FRONTEND_PORT` in `.env`)
 - **API Docs / Health**: `http://localhost:8000/docs` · `http://localhost:8000/health/ready`
 
-### Step 3: Bind Telegram Push Webhook (Zero Polling)
+### Step 3: Verify Telegram Push Webhook (Auto-Registered)
 
-1. Read the temporary `https://...trycloudflare.com` URL created by `telegram-tunnel`:
-   ```bash
-   docker compose logs telegram-tunnel
-   ```
-2. Register the webhook with Telegram (reads `.env` secrets automatically):
-   ```bash
-   docker compose exec backend python -m app.workers.telegram_webhook set https://<your-tunnel-url>.trycloudflare.com
-   ```
+The backend automatically syncs the active `telegram-tunnel` URL with Telegram on startup and whenever the tunnel rotates. You can inspect the active webhook anytime:
+
+```bash
+docker compose exec backend python -m app.workers.telegram_webhook info
+```
+
+*(If you ever want to override it manually: `docker compose exec backend python -m app.workers.telegram_webhook set https://<your-tunnel-url>.trycloudflare.com`.)*
 
 ### Step 4: Link Your Account & Test Two-Way Chat
 

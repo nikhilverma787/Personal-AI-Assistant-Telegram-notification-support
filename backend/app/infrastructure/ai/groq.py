@@ -21,7 +21,9 @@ from app.application.interfaces.ai_provider import (
 )
 from app.core.exceptions import ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from app.infrastructure.ai.base import (
+    extract_upstream_error_detail,
     parse_retry_after_seconds,
+    sanitize_tool_schema,
     validate_model_and_capabilities,
 )
 
@@ -115,16 +117,22 @@ class GroqProvider:
                         "retry_after_seconds": retry_after,
                     },
                 )
-                if attempt < self._max_retries and (retry_after is None or retry_after <= 0.2):
-                    await asyncio.sleep(retry_after or 0.05)
+                if attempt < self._max_retries and (retry_after is None or retry_after <= 2.0):
+                    await asyncio.sleep(retry_after if retry_after is not None else 0.05)
                     last_error = err
                     continue
                 raise err
 
             if response.status_code >= 500:
+                detail = extract_upstream_error_detail(response)
                 err_server = ProviderError(
-                    f"Groq upstream returned status {response.status_code}.",
-                    details={"provider": "groq", "status_code": response.status_code},
+                    f"Groq upstream returned status {response.status_code}"
+                    + (f": {detail}" if detail else "."),
+                    details={
+                        "provider": "groq",
+                        "status_code": response.status_code,
+                        "upstream_message": detail,
+                    },
                 )
                 if attempt < self._max_retries:
                     await asyncio.sleep(0.05 * (attempt + 1))
@@ -133,14 +141,27 @@ class GroqProvider:
                 raise err_server
 
             if response.status_code >= 400:
+                detail = extract_upstream_error_detail(response)
                 raise ProviderError(
-                    f"Groq rejected request with status {response.status_code}.",
-                    details={"provider": "groq", "status_code": response.status_code},
+                    f"Groq rejected request with status {response.status_code}"
+                    + (f": {detail}" if detail else "."),
+                    details={
+                        "provider": "groq",
+                        "status_code": response.status_code,
+                        "upstream_message": detail,
+                    },
                 )
 
             latency_ms = int((time.perf_counter() - start) * 1000)
+            try:
+                parsed_body = response.json()
+            except ValueError as exc:
+                raise ProviderError(
+                    "Groq returned invalid JSON response.",
+                    details={"provider": "groq", "model": resolved_model},
+                ) from exc
             return self._parse_response(
-                data=response.json(),
+                data=parsed_body,
                 model=resolved_model,
                 latency_ms=latency_ms,
             )
@@ -186,7 +207,9 @@ class GroqProvider:
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
-                        "parameters": tool.parameters_schema,
+                        "parameters": sanitize_tool_schema(
+                            tool.parameters_schema, use_nullable=False
+                        ),
                     },
                 }
                 for tool in tools
@@ -209,7 +232,7 @@ class GroqProvider:
             )
 
         choice = choices[0]
-        message = choice.get("message", {})
+        message = choice.get("message") or {}
         content = message.get("content") or ""
         if not isinstance(content, str):
             content = str(content)
@@ -218,7 +241,7 @@ class GroqProvider:
         for raw_tc in message.get("tool_calls") or []:
             if not isinstance(raw_tc, dict):
                 continue
-            fn = raw_tc.get("function", {})
+            fn = raw_tc.get("function") or {}
             fn_name = fn.get("name")
             if not isinstance(fn_name, str) or not fn_name:
                 raise ProviderError("Groq returned an invalid tool call name.")

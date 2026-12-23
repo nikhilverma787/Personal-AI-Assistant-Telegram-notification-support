@@ -324,3 +324,51 @@ def test_gemini_sanitizes_pydantic_tool_schemas() -> None:
     assert '"$ref"' not in serialized
     assert '"additionalProperties"' not in serialized
     assert '"anyOf"' not in serialized
+    assert payload["toolConfig"] == {"functionCallingConfig": {"mode": "AUTO"}}
+
+
+@pytest.mark.asyncio
+async def test_providers_surface_upstream_400_detail() -> None:
+    def bad_request_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"error": {"message": "Invalid schema property"}},
+        )
+
+    gem = GeminiProvider(
+        api_key="key",
+        transport=httpx.MockTransport(bad_request_handler),
+    )
+    with pytest.raises(ProviderError, match="Invalid schema property"):
+        await gem.generate([ChatMessage(role="user", content="hi")])
+
+    groq = GroqProvider(
+        api_key="key",
+        transport=httpx.MockTransport(bad_request_handler),
+    )
+    with pytest.raises(ProviderError, match="Invalid schema property"):
+        await groq.generate([ChatMessage(role="user", content="hi")])
+
+
+def test_gemini_merges_parallel_tool_responses_into_single_turn() -> None:
+    payload = GeminiProvider._build_request_payload(
+        messages=[
+            ChatMessage(role="user", content="Create two tasks"),
+            ChatMessage(
+                role="assistant",
+                content="",
+                tool_calls=(
+                    ToolCall(id="t1", name="create_task", arguments={"title": "A"}),
+                    ToolCall(id="t2", name="create_task", arguments={"title": "B"}),
+                ),
+            ),
+            ChatMessage(role="tool", name="create_task", tool_call_id="t1", content='{"ok":true}'),
+            ChatMessage(role="tool", name="create_task", tool_call_id="t2", content='{"ok":true}'),
+        ],
+        tools=(),
+    )
+    assert len(payload["contents"]) == 3
+    assert payload["contents"][1]["role"] == "model"
+    assert payload["contents"][2]["role"] == "user"
+    assert len(payload["contents"][2]["parts"]) == 2
+    assert all("functionResponse" in part for part in payload["contents"][2]["parts"])

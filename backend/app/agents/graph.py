@@ -10,6 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app.agents.nodes.workflow import AgentWorkflowNodes
 from app.agents.state import AgentGraphState
 from app.application.interfaces.ai_provider import AIProvider
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.repositories import UnitOfWork
 
 
@@ -38,12 +39,14 @@ def build_agent_graph(
     *,
     uow: UnitOfWork,
     ai_provider: AIProvider,
+    embedding_provider: EmbeddingProvider | None = None,
     tool_timeout_seconds: float = 10.0,
 ) -> CompiledStateGraph[AgentGraphState, None, AgentGraphState, AgentGraphState]:
     """Build and compile the controlled LangGraph state machine."""
     nodes = AgentWorkflowNodes(
         uow=uow,
         ai_provider=ai_provider,
+        embedding_provider=embedding_provider,
         tool_timeout_seconds=tool_timeout_seconds,
     )
 

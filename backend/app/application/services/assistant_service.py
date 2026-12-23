@@ -17,6 +17,7 @@ from app.application.dto.chat import (
     ToolExecutionDTO,
 )
 from app.application.interfaces.ai_provider import AIProvider
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.repositories import UnitOfWork
 from app.core.exceptions import ResourceNotFoundError
 from app.domain.conversations.entities import AgentRun, Channel, Message, MessageRole
@@ -30,6 +31,7 @@ class AssistantService:
         *,
         uow: UnitOfWork,
         ai_provider: AIProvider,
+        embedding_provider: EmbeddingProvider | None = None,
         max_steps: int = 16,
         max_tool_calls: int = 5,
         max_tool_rounds: int = 3,
@@ -39,6 +41,7 @@ class AssistantService:
     ) -> None:
         self._uow = uow
         self._ai_provider = ai_provider
+        self._embedding_provider = embedding_provider
         self._max_steps = max_steps
         self._max_tool_calls = max_tool_calls
         self._max_tool_rounds = max_tool_rounds
@@ -84,21 +87,38 @@ class AssistantService:
             )
             await self._uow.commit()
 
-        # Resume stored pending confirmation if natural-language yes/no came in from Telegram
+        # Resume stored pending confirmation for explicit confirm/cancel or Telegram yes/no
         pending_calls = [item.model_dump() for item in payload.pending_tool_calls]
         confirmed_action = payload.confirmed_action
-        if not pending_calls and conversation.pending_confirmation and confirmed_action is None:
-            normalized = payload.message.strip().lower().rstrip(".!")
-            if normalized in {"yes", "y", "confirm", "approve", "ok", "yes delete", "proceed"}:
+        should_clear_pending = False
+        if not pending_calls and conversation.pending_confirmation:
+            if confirmed_action is not None:
                 pending_calls = list(conversation.pending_confirmation)
-                confirmed_action = True
-            elif normalized in {"no", "n", "cancel", "decline", "stop", "abort"}:
-                pending_calls = list(conversation.pending_confirmation)
-                confirmed_action = False
+                should_clear_pending = True
+            else:
+                normalized = payload.message.strip().lower().rstrip(".!")
+                if normalized in {"yes", "y", "confirm", "approve", "ok", "yes delete", "proceed"}:
+                    pending_calls = list(conversation.pending_confirmation)
+                    confirmed_action = True
+                    should_clear_pending = True
+                elif normalized in {"no", "n", "cancel", "decline", "stop", "abort"}:
+                    pending_calls = list(conversation.pending_confirmation)
+                    confirmed_action = False
+                    should_clear_pending = True
+        elif confirmed_action is not None and conversation.pending_confirmation:
+            should_clear_pending = True
+
+        if should_clear_pending:
+            async with self._uow:
+                await self._uow.conversations.set_pending_confirmation(
+                    conversation.id, user_id, None
+                )
+                await self._uow.commit()
 
         graph = build_agent_graph(
             uow=self._uow,
             ai_provider=self._ai_provider,
+            embedding_provider=self._embedding_provider,
             tool_timeout_seconds=self._tool_timeout_seconds,
         )
 
@@ -180,6 +200,15 @@ class AssistantService:
                 id=c.id,
                 channel=c.channel,
                 title=c.title,
+                pending_confirmation=[
+                    PendingToolCallDTO(
+                        id=str(item.get("id") or ""),
+                        name=str(item.get("name") or ""),
+                        arguments=dict(item.get("arguments") or {}),
+                    )
+                    for item in (c.pending_confirmation or [])
+                    if isinstance(item, dict) and item.get("name")
+                ],
                 created_at=c.created_at,
             )
             for c in items

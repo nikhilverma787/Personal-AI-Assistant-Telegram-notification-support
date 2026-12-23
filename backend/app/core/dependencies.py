@@ -11,10 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto.auth import UserDTO
 from app.application.interfaces.ai_provider import AIProvider
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.telegram import TelegramClient
 from app.application.services.assistant_service import AssistantService
 from app.application.services.auth_service import AuthService
 from app.application.services.dashboard_service import DashboardService
+from app.application.services.knowledge_service import KnowledgeService
 from app.application.services.memory_service import MemoryService
 from app.application.services.reminder_dispatch_service import DispatchRemindersService
 from app.application.services.reminder_service import ReminderService
@@ -23,6 +25,7 @@ from app.application.services.telegram_service import TelegramService
 from app.core.config import Settings
 from app.core.exceptions import PermissionDeniedError, ResourceNotFoundError
 from app.core.security import decode_access_token
+from app.infrastructure.ai.embeddings import MockEmbeddingProvider
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -37,6 +40,14 @@ def get_app_settings(request: Request) -> Settings:
 def get_ai_provider(request: Request) -> AIProvider:
     """Resolve the initialised AIProvider from application state."""
     return cast("AIProvider", request.app.state.ai_provider)
+
+
+def get_embedding_provider(request: Request) -> EmbeddingProvider:
+    """Resolve the initialised EmbeddingProvider from application state."""
+    provider = getattr(request.app.state, "embedding_provider", None)
+    if provider is None:
+        return MockEmbeddingProvider()
+    return cast("EmbeddingProvider", provider)
 
 
 def get_database_manager(request: Request) -> DatabaseManager:
@@ -82,9 +93,18 @@ def get_reminder_service(
 
 def get_memory_service(
     uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
 ) -> MemoryService:
     """Provide MemoryService instance."""
-    return MemoryService(uow=uow)
+    return MemoryService(uow=uow, embedding_provider=embedding_provider)
+
+
+def get_knowledge_service(
+    uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+) -> KnowledgeService:
+    """Provide KnowledgeService instance."""
+    return KnowledgeService(uow=uow, embedding_provider=embedding_provider)
 
 
 def get_dashboard_service(
@@ -97,12 +117,14 @@ def get_dashboard_service(
 def get_assistant_service(
     uow: SqlAlchemyUnitOfWork = Depends(get_unit_of_work),
     ai_provider: AIProvider = Depends(get_ai_provider),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
     settings: Settings = Depends(get_app_settings),
 ) -> AssistantService:
     """Provide AssistantService instance."""
     return AssistantService(
         uow=uow,
         ai_provider=ai_provider,
+        embedding_provider=embedding_provider,
         max_steps=settings.agent_max_steps,
         max_tool_rounds=settings.agent_max_tool_rounds,
         context_token_budget=settings.ai_context_token_budget,

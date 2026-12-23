@@ -63,6 +63,7 @@ class ConversationDTO(BaseModel):
     id: uuid.UUID
     channel: Channel
     title: str
+    pending_confirmation: list[PendingToolCallDTO] = Field(default_factory=list)
     created_at: datetime
 
 

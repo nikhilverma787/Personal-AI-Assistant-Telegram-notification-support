@@ -32,10 +32,17 @@ from app.domain.exceptions import (
     DomainPermissionError,
     DomainValidationError,
 )
+from app.domain.knowledge.entities import (
+    ConversationSummary,
+    KnowledgeChunk,
+    KnowledgeDocument,
+    KnowledgeSearchHit,
+)
 from app.domain.memory.entities import Memory
 from app.domain.reminders.entities import Reminder, ReminderDelivery, ReminderStatus
 from app.domain.tasks.entities import Task, TaskPriority, TaskStatus
 from app.domain.users.entities import User
+from app.infrastructure.ai.embeddings import cosine_similarity
 
 
 class _InMemoryUserRepo:
@@ -44,6 +51,9 @@ class _InMemoryUserRepo:
 
     async def get_by_id(self, user_id: uuid.UUID) -> User | None:
         return self._store.get(user_id)
+
+    async def get_by_ids(self, user_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, User]:
+        return {uid: self._store[uid] for uid in user_ids if uid in self._store}
 
     async def get_by_email(self, email: str) -> User | None:
         target = email.strip().lower()
@@ -72,6 +82,9 @@ class _InMemoryTaskRepo:
     async def get_by_id_for_user(self, task_id: uuid.UUID, user_id: uuid.UUID) -> Task | None:
         task = self._store.get(task_id)
         return task if task and task.user_id == user_id else None
+
+    async def get_by_ids(self, task_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Task]:
+        return {tid: self._store[tid] for tid in task_ids if tid in self._store}
 
     async def list_for_user(
         self,
@@ -167,6 +180,11 @@ class _InMemoryReminderRepo:
     async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int:
         return 0
 
+    async def get_next_pending_scheduled_at(
+        self, *, lease_timeout_seconds: int = 300
+    ) -> datetime | None:
+        return None
+
 
 class _InMemoryMemoryRepo:
     def __init__(self, store: dict[uuid.UUID, Memory]) -> None:
@@ -191,12 +209,151 @@ class _InMemoryMemoryRepo:
             items = [m for m in items if query.lower() in m.content.lower()]
         return items[:limit]
 
+    async def hybrid_search_for_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        query: str,
+        query_embedding: Sequence[float] | None = None,
+        category: str | None = None,
+        limit: int = 10,
+    ) -> Sequence[Memory]:
+        items = [m for m in self._store.values() if m.user_id == user_id]
+        if category:
+            items = [m for m in items if m.category == category.lower()]
+        q_tokens = {tok for tok in query.lower().split() if len(tok) >= 2}
+
+        def _score(mem: Memory) -> float:
+            kw = sum(1 for tok in q_tokens if tok in mem.content.lower())
+            vec = cosine_similarity(query_embedding, mem.embedding) if query_embedding else 0.0
+            return (0.4 * kw) + vec
+
+        ranked = sorted(items, key=_score, reverse=True)
+        return [m for m in ranked if _score(m) > 0][:limit] or ranked[:limit]
+
     async def delete_for_user(self, memory_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         mem = self._store.get(memory_id)
         if mem and mem.user_id == user_id:
             del self._store[memory_id]
             return True
         return False
+
+
+class _InMemoryKnowledgeRepo:
+    def __init__(
+        self,
+        docs: dict[uuid.UUID, KnowledgeDocument],
+        chunks: dict[uuid.UUID, KnowledgeChunk],
+        summaries: dict[uuid.UUID, ConversationSummary],
+    ) -> None:
+        self._docs = docs
+        self._chunks = chunks
+        self._summaries = summaries
+
+    async def create_document_with_chunks(
+        self,
+        document: KnowledgeDocument,
+        chunks: Sequence[KnowledgeChunk],
+    ) -> KnowledgeDocument:
+        self._docs[document.id] = document
+        for chunk in chunks:
+            self._chunks[chunk.id] = chunk
+        return document
+
+    async def list_documents_for_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[KnowledgeDocument]:
+        items = [d for d in self._docs.values() if d.user_id == user_id]
+        items.sort(key=lambda d: d.created_at, reverse=True)
+        return items[offset : offset + limit]
+
+    async def get_document_for_user(
+        self,
+        document_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> KnowledgeDocument | None:
+        doc = self._docs.get(document_id)
+        return doc if doc and doc.user_id == user_id else None
+
+    async def delete_document_for_user(
+        self,
+        document_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+        doc = self._docs.get(document_id)
+        if doc and doc.user_id == user_id:
+            del self._docs[document_id]
+            for cid in [k for k, c in self._chunks.items() if c.document_id == document_id]:
+                del self._chunks[cid]
+            return True
+        return False
+
+    async def hybrid_search_chunks(
+        self,
+        user_id: uuid.UUID,
+        *,
+        query: str,
+        query_embedding: Sequence[float] | None = None,
+        document_id: uuid.UUID | None = None,
+        limit: int = 5,
+    ) -> Sequence[KnowledgeSearchHit]:
+        q_tokens = {tok for tok in query.lower().split() if len(tok) >= 2}
+        scored: list[tuple[float, KnowledgeSearchHit]] = []
+        for chunk in self._chunks.values():
+            if chunk.user_id != user_id:
+                continue
+            if document_id is not None and chunk.document_id != document_id:
+                continue
+            doc = self._docs.get(chunk.document_id)
+            doc_title = doc.title if doc else "Document"
+            lowered = chunk.content.lower()
+            kw_hits = sum(1 for tok in q_tokens if tok in lowered)
+            vec_score = (
+                cosine_similarity(query_embedding, chunk.embedding) if query_embedding else 0.0
+            )
+            if kw_hits == 0 and vec_score < 0.20:
+                continue
+            match_type = (
+                "hybrid"
+                if kw_hits > 0 and vec_score >= 0.20
+                else ("vector" if vec_score >= 0.20 else "fts")
+            )
+            combined = (0.3 * kw_hits) + vec_score
+            scored.append(
+                (
+                    combined,
+                    KnowledgeSearchHit(
+                        chunk_id=chunk.id,
+                        document_id=chunk.document_id,
+                        document_title=doc_title,
+                        chunk_index=chunk.chunk_index,
+                        content=chunk.content,
+                        score=combined,
+                        match_type=match_type,
+                    ),
+                )
+            )
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [item[1] for item in scored[:limit]]
+
+    async def get_conversation_summary(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> ConversationSummary | None:
+        summary = self._summaries.get(conversation_id)
+        return summary if summary and summary.user_id == user_id else None
+
+    async def upsert_conversation_summary(
+        self,
+        summary: ConversationSummary,
+    ) -> ConversationSummary:
+        self._summaries[summary.conversation_id] = summary
+        return summary
 
 
 class _InMemoryConversationRepo:
@@ -238,6 +395,9 @@ class _InMemoryConversationRepo:
 class _InMemoryAgentRunRepo:
     async def create_run(self, run: AgentRun) -> AgentRun:
         return run
+
+    async def get_run_by_id(self, run_id: uuid.UUID, user_id: uuid.UUID) -> AgentRun | None:
+        return None
 
     async def update_run(self, run: AgentRun) -> AgentRun:
         return run
@@ -401,12 +561,20 @@ class _FakeUnitOfWork:
         self._committed_tasks: dict[uuid.UUID, Task] = {}
         self._committed_reminders: dict[uuid.UUID, Reminder] = {}
         self._committed_memories: dict[uuid.UUID, Memory] = {}
+        self._committed_docs: dict[uuid.UUID, KnowledgeDocument] = {}
+        self._committed_chunks: dict[uuid.UUID, KnowledgeChunk] = {}
+        self._committed_summaries: dict[uuid.UUID, ConversationSummary] = {}
         self.rolled_back = False
 
         self.users = _InMemoryUserRepo(self._committed_users)
         self.tasks = _InMemoryTaskRepo(self._committed_tasks)
         self.reminders = _InMemoryReminderRepo(self._committed_reminders)
         self.memories = _InMemoryMemoryRepo(self._committed_memories)
+        self.knowledge = _InMemoryKnowledgeRepo(
+            self._committed_docs,
+            self._committed_chunks,
+            self._committed_summaries,
+        )
         self.conversations = _InMemoryConversationRepo()
         self.agent_runs = _InMemoryAgentRunRepo()
         self.telegram = _InMemoryTelegramRepo()
@@ -416,10 +584,18 @@ class _FakeUnitOfWork:
         self._staged_tasks = dict(self._committed_tasks)
         self._staged_reminders = dict(self._committed_reminders)
         self._staged_memories = dict(self._committed_memories)
+        self._staged_docs = dict(self._committed_docs)
+        self._staged_chunks = dict(self._committed_chunks)
+        self._staged_summaries = dict(self._committed_summaries)
         self.users = _InMemoryUserRepo(self._staged_users)
         self.tasks = _InMemoryTaskRepo(self._staged_tasks)
         self.reminders = _InMemoryReminderRepo(self._staged_reminders)
         self.memories = _InMemoryMemoryRepo(self._staged_memories)
+        self.knowledge = _InMemoryKnowledgeRepo(
+            self._staged_docs,
+            self._staged_chunks,
+            self._staged_summaries,
+        )
         return self
 
     async def __aexit__(
@@ -436,6 +612,9 @@ class _FakeUnitOfWork:
         self._committed_tasks = dict(self._staged_tasks)
         self._committed_reminders = dict(self._staged_reminders)
         self._committed_memories = dict(self._staged_memories)
+        self._committed_docs = dict(self._staged_docs)
+        self._committed_chunks = dict(self._staged_chunks)
+        self._committed_summaries = dict(self._staged_summaries)
 
     async def rollback(self) -> None:
         self.rolled_back = True

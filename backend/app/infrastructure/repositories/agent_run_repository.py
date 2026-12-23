@@ -100,6 +100,14 @@ class SqlAlchemyAgentRunRepository:
         await self._session.flush()
         return _tool_to_domain(model)
 
+    async def get_run_by_id(self, run_id: uuid.UUID, user_id: uuid.UUID) -> AgentRun | None:
+        stmt = select(AgentRunModel).where(
+            AgentRunModel.id == run_id,
+            AgentRunModel.user_id == user_id,
+        )
+        model = await self._session.scalar(stmt)
+        return _run_to_domain(model) if model else None
+
     async def list_runs_for_user(
         self, user_id: uuid.UUID, *, limit: int = 50
     ) -> Sequence[AgentRun]:

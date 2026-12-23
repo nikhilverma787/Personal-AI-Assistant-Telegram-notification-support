@@ -155,11 +155,20 @@ class TelegramService:
             update.message.from_user.id if update.message and update.message.from_user else None
         )
 
-        if update.message is None or not update.message.text or tg_user_id is None:
+        raw_text = update.message.text if update.message is not None else None
+        if update.message is None or not raw_text or not raw_text.strip() or tg_user_id is None:
             return TelegramWebhookResultDTO(status="ignored", detail="No text message payload.")
 
         chat_id = update.message.chat.id
-        text = update.message.text.strip()
+        text = raw_text.strip()
+        if len(text) > 4000:
+            await self._safe_send(
+                chat_id=chat_id,
+                text="Your message is a bit too long (max 4,000 characters). Please split it up.",
+            )
+            return TelegramWebhookResultDTO(
+                status="ignored", detail="Message exceeds length limit."
+            )
 
         if text == "/link" or text.startswith("/link "):
             parts = text.split(maxsplit=1)
@@ -172,6 +181,7 @@ class TelegramService:
                 return TelegramWebhookResultDTO(status="link_failed")
             now = datetime.now(tz=UTC)
             async with self._uow:
+                existing_tg_user = await self._uow.users.get_by_telegram_id(tg_user_id)
                 linked_user_id = await self._uow.telegram.consume_link_code(code=code, now=now)
                 if linked_user_id is None:
                     await self._uow.commit()
@@ -183,10 +193,25 @@ class TelegramService:
                     )
                     return TelegramWebhookResultDTO(status="link_failed")
 
+                if existing_tg_user is not None and existing_tg_user.id != linked_user_id:
+                    await self._uow.rollback()
+                    await self._safe_send(
+                        chat_id=chat_id,
+                        text="This Telegram account is already linked to another user.",
+                    )
+                    return TelegramWebhookResultDTO(status="link_failed")
+
                 user = await self._uow.users.get_by_id(linked_user_id)
-                if user is not None:
-                    user.link_telegram(tg_user_id)
-                    await self._uow.users.update(user)
+                if user is None:
+                    await self._uow.commit()
+                    await self._safe_send(
+                        chat_id=chat_id,
+                        text="The account for this link code no longer exists.",
+                    )
+                    return TelegramWebhookResultDTO(status="link_failed")
+
+                user.link_telegram(tg_user_id)
+                await self._uow.users.update(user)
                 await self._uow.commit()
 
             await self._safe_send(
@@ -242,23 +267,30 @@ class TelegramService:
             refreshed = await self._uow.users.get_by_id(user_id)
             if refreshed is None:
                 raise ResourceNotFoundError("User account not found.")
-            is_linked = refreshed.telegram_id is not None
+            if refreshed.telegram_id is not None:
+                return UserDTO(
+                    id=refreshed.id,
+                    email=refreshed.email,
+                    display_name=refreshed.display_name,
+                    telegram_id=refreshed.telegram_id,
+                    timezone=refreshed.timezone,
+                    created_at=refreshed.created_at,
+                )
             offset = await self._uow.telegram.get_next_update_offset(
                 now=datetime.now(tz=UTC),
                 max_attempts=MAX_UPDATE_ATTEMPTS,
             )
             await self._uow.commit()
 
-        if not is_linked:
-            raw_updates = await self._telegram_client.fetch_updates(offset=offset)
-            for raw in raw_updates:
-                try:
-                    parsed = TelegramWebhookUpdate.model_validate(raw)
-                except Exception:
-                    continue
-                text = (parsed.message.text or "").strip() if parsed.message else ""
-                if text.startswith("/link "):
-                    await self.handle_webhook_update(parsed)
+        raw_updates = await self._telegram_client.fetch_updates(offset=offset)
+        for raw in raw_updates:
+            try:
+                parsed = TelegramWebhookUpdate.model_validate(raw)
+            except Exception:
+                continue
+            text = (parsed.message.text or "").strip() if parsed.message else ""
+            if text.startswith("/link "):
+                await self.handle_webhook_update(parsed)
 
         async with self._uow:
             refreshed = await self._uow.users.get_by_id(user_id)
@@ -303,7 +335,7 @@ class TelegramService:
             outcome = await self.handle_webhook_update(parsed)
             if outcome.status == "duplicate_ignored":
                 duplicates += 1
-            elif outcome.status == "ignored":
+            elif outcome.status in {"ignored", "retry_later", "failed_final", "error"}:
                 ignored += 1
             else:
                 processed += 1

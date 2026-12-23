@@ -4,17 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 import { StoreProvider } from "../../src/app/StoreContext";
 import { PageShell } from "../../src/components/PageShell";
 import { AgentActivityPage } from "../../src/features/activity/AgentActivityPage";
+import { KnowledgePage } from "../../src/features/knowledge/KnowledgePage";
 import { RemindersPage } from "../../src/features/reminders/RemindersPage";
 import type { AgentActivityService, ChatService } from "../../src/services/chatService";
+import type { KnowledgeService } from "../../src/services/knowledgeService";
 import type { ReminderService } from "../../src/services/reminderService";
 import type { TaskService } from "../../src/services/taskService";
 import { AgentActivityStore } from "../../src/stores/AgentActivityStore";
 import { ChatStore } from "../../src/stores/ChatStore";
+import { KnowledgeStore } from "../../src/stores/KnowledgeStore";
 import { ReminderStore } from "../../src/stores/ReminderStore";
 import { RootStore } from "../../src/stores/RootStore";
 import { TaskStore } from "../../src/stores/TaskStore";
 import type { Task } from "../../src/types/domain";
-import { formatDateTimeInTimezone } from "../../src/utils/datetime";
+import {
+  formatDateTimeInTimezone,
+  toLocalDateTimeInputValue,
+  toUtcIsoFromLocalInput,
+} from "../../src/utils/datetime";
 
 describe("MobX Stores and Phase 7 UI", () => {
   it("TaskStore filters tasks by status, priority, and search query", () => {
@@ -270,6 +277,74 @@ describe("MobX Stores and Phase 7 UI", () => {
       expect(screen.getByTestId("run-token-usage")).toHaveTextContent(
         "120 / 12,000 tokens",
       );
+    });
+  });
+
+  it("converts datetime-local inputs accurately in configured user timezone", () => {
+    const utcIso = toUtcIsoFromLocalInput("2026-12-22T15:30", "Asia/Kolkata");
+    expect(utcIso).toBe("2026-12-22T10:00:00.000Z");
+    expect(toLocalDateTimeInputValue(utcIso, "Asia/Kolkata")).toBe("2026-12-22T15:30");
+  });
+
+  it("KnowledgePage ingests a note and displays hybrid RAG search results", async () => {
+    const createdDoc = {
+      id: "doc-1",
+      user_id: "u1",
+      title: "Ops Runbook",
+      source_type: "note",
+      chunk_count: 1,
+      metadata: {},
+      created_at: "2026-12-22T00:00:00Z",
+      updated_at: "2026-12-22T00:00:00Z",
+    };
+    const mockKnowledgeApi = {
+      listDocuments: vi.fn().mockResolvedValue([]),
+      ingestDocument: vi.fn().mockResolvedValue(createdDoc),
+      search: vi.fn().mockResolvedValue([
+        {
+          chunk_id: "c1",
+          document_id: "doc-1",
+          document_title: "Ops Runbook",
+          chunk_index: 0,
+          content: "Use port 5432 for session pooler.",
+          score: 0.0328,
+          match_type: "hybrid",
+        },
+      ]),
+      deleteDocument: vi.fn().mockResolvedValue(undefined),
+    } as unknown as KnowledgeService;
+
+    const rootStore = new RootStore({
+      knowledgeStore: new KnowledgeStore(mockKnowledgeApi),
+    });
+
+    render(
+      <StoreProvider store={rootStore}>
+        <MemoryRouter>
+          <KnowledgePage />
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^title$/i), {
+      target: { value: "Ops Runbook" },
+    });
+    fireEvent.change(screen.getByLabelText(/^content$/i), {
+      target: { value: "Use port 5432 for session pooler." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /index note/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Indexed "Ops Runbook"/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/search knowledge base/i), {
+      target: { value: "session pooler port" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /search rag/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Use port 5432 for session pooler\./i)).toBeInTheDocument();
     });
   });
 });

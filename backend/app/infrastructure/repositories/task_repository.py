@@ -58,6 +58,13 @@ class SqlAlchemyTaskRepository:
         model = await self._session.scalar(stmt)
         return _to_domain(model) if model else None
 
+    async def get_by_ids(self, task_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Task]:
+        if not task_ids:
+            return {}
+        stmt = select(TaskModel).where(TaskModel.id.in_(list(set(task_ids))))
+        rows = (await self._session.scalars(stmt)).all()
+        return {row.id: _to_domain(row) for row in rows}
+
     async def list_for_user(
         self,
         user_id: uuid.UUID,

@@ -5,9 +5,11 @@ from __future__ import annotations
 import uuid
 
 from app.application.dto.memory import MemoryDTO, SaveMemoryInput
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.repositories import UnitOfWork
 from app.core.exceptions import ResourceNotFoundError
 from app.domain.memory.entities import Memory
+from app.infrastructure.ai.embeddings import MockEmbeddingProvider
 
 
 def _to_dto(memory: Memory) -> MemoryDTO:
@@ -23,21 +25,28 @@ def _to_dto(memory: Memory) -> MemoryDTO:
 
 
 class MemoryService:
-    """Use-case service for saving, searching, and deleting authorised memories."""
+    """Use-case service for saving, hybrid-searching, and deleting authorised memories."""
 
-    def __init__(self, uow: UnitOfWork) -> None:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        embedding_provider: EmbeddingProvider | None = None,
+    ) -> None:
         self._uow = uow
+        self._embeddings: EmbeddingProvider = embedding_provider or MockEmbeddingProvider()
 
     async def save_memory(self, user_id: uuid.UUID, payload: SaveMemoryInput) -> MemoryDTO:
-        """Persist an explicitly user-authorised memory."""
+        """Persist an explicitly user-authorised memory with semantic embedding."""
+        memory = Memory(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            category=payload.category,
+            content=payload.content,
+            consent_metadata=payload.consent_metadata,
+            embedding=None,
+        )
+        memory.embedding = (await self._embeddings.embed_query(memory.content)) or None
         async with self._uow:
-            memory = Memory(
-                id=uuid.uuid4(),
-                user_id=user_id,
-                category=payload.category,
-                content=payload.content,
-                consent_metadata=payload.consent_metadata,
-            )
             created = await self._uow.memories.create(memory)
             await self._uow.commit()
         return _to_dto(created)
@@ -50,14 +59,27 @@ class MemoryService:
         category: str | None = None,
         limit: int = 20,
     ) -> list[MemoryDTO]:
-        """Search memories scoped strictly to the authenticated user."""
+        """Search memories using hybrid vector + FTS when query is supplied."""
+        cleaned_query = query.strip() if query else None
+        query_embedding = (
+            (await self._embeddings.embed_query(cleaned_query)) or None if cleaned_query else None
+        )
         async with self._uow:
-            items = await self._uow.memories.search_for_user(
-                user_id,
-                query=query,
-                category=category,
-                limit=limit,
-            )
+            if cleaned_query:
+                items = await self._uow.memories.hybrid_search_for_user(
+                    user_id,
+                    query=cleaned_query,
+                    query_embedding=query_embedding,
+                    category=category,
+                    limit=limit,
+                )
+            else:
+                items = await self._uow.memories.search_for_user(
+                    user_id,
+                    query=None,
+                    category=category,
+                    limit=limit,
+                )
         return [_to_dto(item) for item in items]
 
     async def delete_memory(self, user_id: uuid.UUID, memory_id: uuid.UUID) -> None:

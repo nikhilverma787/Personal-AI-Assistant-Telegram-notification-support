@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.repositories import UnitOfWork
 from app.application.services.assistant_tools import AssistantToolExecutor
 from app.core.exceptions import ApplicationError
@@ -20,23 +21,35 @@ logger = logging.getLogger("app.mcp.tools")
 mcp_user_id_ctx: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
     "mcp_user_id", default=None
 )
+mcp_user_timezone_ctx: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "mcp_user_timezone", default="UTC"
+)
 mcp_uow_factory_ctx: contextvars.ContextVar[Callable[[], UnitOfWork] | None] = (
     contextvars.ContextVar("mcp_uow_factory", default=None)
+)
+mcp_embedding_provider_ctx: contextvars.ContextVar[EmbeddingProvider | None] = (
+    contextvars.ContextVar("mcp_embedding_provider", default=None)
 )
 
 
 async def _execute_mcp_tool(tool_name: str, raw_args: dict[str, Any]) -> dict[str, Any]:
     user_id = mcp_user_id_ctx.get()
+    user_timezone = mcp_user_timezone_ctx.get()
     uow_factory = mcp_uow_factory_ctx.get()
+    embedding_provider = mcp_embedding_provider_ctx.get()
     if user_id is None or uow_factory is None:
         raise ToolError("Unauthenticated MCP request context.")
 
-    executor = AssistantToolExecutor(uow_factory())
+    executor = AssistantToolExecutor(
+        uow_factory(),
+        embedding_provider=embedding_provider,
+    )
     try:
         return await executor.execute(
             user_id=user_id,
             tool_name=tool_name,
             raw_args=raw_args,
+            user_timezone=user_timezone,
         )
     except (ApplicationError, DomainError) as exc:
         logger.warning(
@@ -169,4 +182,25 @@ def register_mcp_tools(mcp: FastMCP) -> None:
         return await _execute_mcp_tool(
             "save_memory",
             {"category": category, "content": content, "consented": consented},
+        )
+
+    @mcp.tool(description="Hybrid vector + full-text search across the user's knowledge base.")
+    async def search_knowledge(
+        query: str,
+        document_id: str | None = None,
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        return await _execute_mcp_tool(
+            "search_knowledge",
+            {"query": query, "document_id": document_id, "limit": limit},
+        )
+
+    @mcp.tool(description="Save and index a note or reference text into the knowledge base.")
+    async def save_knowledge_note(
+        title: str,
+        content: str,
+    ) -> dict[str, Any]:
+        return await _execute_mcp_tool(
+            "save_knowledge_note",
+            {"title": title, "content": content},
         )

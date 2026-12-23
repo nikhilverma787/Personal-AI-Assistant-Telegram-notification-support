@@ -46,6 +46,15 @@ def prune_context_to_budget(
     tool_overhead_tokens: int = 450,
 ) -> PrunedContext:
     """Trim oldest conversation history first so prompt stays within max_context_tokens."""
+    # Avoid double-counting the current user_message if load_context already fetched it from DB
+    prior_history = list(history)
+    if (
+        prior_history
+        and prior_history[-1].role == "user"
+        and prior_history[-1].content == user_message
+    ):
+        prior_history.pop()
+
     base_cost = (
         estimate_text_tokens(system_prompt)
         + estimate_text_tokens(user_message)
@@ -67,23 +76,34 @@ def prune_context_to_budget(
     kept_reversed: list[ChatMessage] = []
     used_history_tokens = 0
 
-    for msg in reversed(history):
+    for msg in reversed(prior_history):
         msg_cost = 4 + estimate_text_tokens(msg.content)
         if used_history_tokens + msg_cost > history_budget:
-            continue
+            break
         kept_reversed.append(msg)
         used_history_tokens += msg_cost
 
     kept_history = list(reversed(kept_reversed))
-    omitted_count = len(history) - len(kept_history)
+    omitted_count = len(prior_history) - len(kept_history)
 
     if omitted_count > 0 and history_budget >= 32:
-        marker = ChatMessage(
-            role="system",
-            content=f"[{omitted_count} earlier message(s) omitted to stay within token budget.]",
-        )
-        kept_history = [marker, *kept_history]
-        used_history_tokens += 4 + estimate_text_tokens(marker.content)
+        while kept_history:
+            marker = ChatMessage(
+                role="system",
+                content=(
+                    f"[{omitted_count} earlier message(s) omitted to stay within token budget.]"
+                ),
+            )
+            marker_cost = 4 + estimate_text_tokens(marker.content)
+            if used_history_tokens + marker_cost <= history_budget:
+                kept_history = [marker, *kept_history]
+                used_history_tokens += marker_cost
+                break
+            if len(kept_history) <= 1:
+                break
+            dropped = kept_history.pop(0)
+            used_history_tokens -= 4 + estimate_text_tokens(dropped.content)
+            omitted_count += 1
 
     return PrunedContext(
         memories=kept_memories,

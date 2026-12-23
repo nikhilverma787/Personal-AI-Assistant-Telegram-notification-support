@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ from app.api.v1 import api_v1_router
 from app.core.config import Settings, get_settings, validate_startup_config
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import RequestContextMiddleware, configure_logging
+from app.infrastructure.ai.embeddings import create_embedding_provider
 from app.infrastructure.ai.factory import create_ai_provider
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.repositories.unit_of_work import SqlAlchemyUnitOfWork
@@ -24,6 +26,8 @@ from app.infrastructure.telegram.client import (
     TelegramClient,
 )
 from app.mcp.server import build_authenticated_mcp_asgi, create_mcp_server
+from app.workers.reminder_dispatch import run_embedded_reminder_scheduler
+from app.workers.telegram_webhook import run_telegram_tunnel_sync_loop
 
 logger = logging.getLogger("app.main")
 
@@ -44,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
             ai_provider = create_ai_provider(resolved_settings)
+            embedding_provider = create_embedding_provider(resolved_settings)
             db_manager = DatabaseManager(resolved_settings)
             bot_token = (
                 resolved_settings.telegram_bot_token.get_secret_value().strip()
@@ -55,10 +60,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             app.state.settings = resolved_settings
             app.state.ai_provider = ai_provider
+            app.state.embedding_provider = embedding_provider
             app.state.db_manager = db_manager
             app.state.telegram_client = telegram_client
             if mcp_server is not None:
                 await stack.enter_async_context(mcp_server.session_manager.run())
+            tunnel_sync_task: asyncio.Task[None] | None = None
+            tunnel_metrics_url = resolved_settings.telegram_tunnel_metrics_url.strip()
+            webhook_secret = (
+                resolved_settings.telegram_webhook_secret.get_secret_value().strip()
+                if resolved_settings.telegram_webhook_secret
+                else ""
+            )
+            if tunnel_metrics_url:
+                if bot_token and webhook_secret:
+                    tunnel_sync_task = asyncio.create_task(
+                        run_telegram_tunnel_sync_loop(
+                            metrics_url=tunnel_metrics_url,
+                            bot_token=bot_token,
+                            webhook_secret=webhook_secret,
+                        )
+                    )
+                else:
+                    logger.info(
+                        "Telegram tunnel webhook auto-sync skipped because "
+                        "TELEGRAM_BOT_TOKEN or TELEGRAM_WEBHOOK_SECRET is not set"
+                    )
+            reminder_scheduler_task: asyncio.Task[None] | None = None
+            if resolved_settings.embedded_reminder_scheduler:
+                reminder_scheduler_task = asyncio.create_task(
+                    run_embedded_reminder_scheduler(
+                        db_manager=db_manager,
+                        telegram_client=telegram_client,
+                        batch_size=resolved_settings.reminder_batch_size,
+                    )
+                )
             logger.info(
                 "Application startup complete",
                 extra={"config": resolved_settings.redacted_summary()},
@@ -66,6 +102,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 yield
             finally:
+                for bg_task in (tunnel_sync_task, reminder_scheduler_task):
+                    if bg_task is not None:
+                        bg_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await bg_task
                 await db_manager.dispose()
                 logger.info("Application shutdown complete")
 
@@ -97,6 +138,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             mcp=mcp_server,
             settings=resolved_settings,
             uow_factory=lambda: SqlAlchemyUnitOfWork(application.state.db_manager.session_factory),
+            embedding_provider_factory=lambda: getattr(
+                application.state, "embedding_provider", None
+            ),
         )
         application.mount("/mcp", mcp_asgi)
 

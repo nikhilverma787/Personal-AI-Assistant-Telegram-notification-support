@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +35,13 @@ class SqlAlchemyUserRepository:
         stmt = select(UserModel).where(UserModel.id == user_id)
         model = await self._session.scalar(stmt)
         return _to_domain(model) if model else None
+
+    async def get_by_ids(self, user_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, User]:
+        if not user_ids:
+            return {}
+        stmt = select(UserModel).where(UserModel.id.in_(list(set(user_ids))))
+        rows = (await self._session.scalars(stmt)).all()
+        return {row.id: _to_domain(row) for row in rows}
 
     async def get_by_email(self, email: str) -> User | None:
         stmt = select(UserModel).where(UserModel.email == email.strip().lower())

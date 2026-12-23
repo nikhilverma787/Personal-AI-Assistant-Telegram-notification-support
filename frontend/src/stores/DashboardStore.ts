@@ -19,7 +19,8 @@ export class DashboardStore {
       this.summary !== null &&
       this.summary.tasks_total === 0 &&
       this.summary.reminders_scheduled === 0 &&
-      this.summary.reminders_delivered === 0
+      this.summary.reminders_delivered === 0 &&
+      this.summary.reminders_failed === 0
     );
   }
 

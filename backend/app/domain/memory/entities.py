@@ -19,6 +19,7 @@ class Memory:
     category: str
     content: str
     consent_metadata: dict[str, Any]
+    embedding: list[float] | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
 

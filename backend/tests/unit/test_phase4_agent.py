@@ -117,6 +117,10 @@ class _StatefulRunRepo:
         self._runs[run.id] = run
         return run
 
+    async def get_run_by_id(self, run_id: uuid.UUID, user_id: uuid.UUID) -> AgentRun | None:
+        run = self._runs.get(run_id)
+        return run if run and run.user_id == user_id else None
+
     async def update_run(self, run: AgentRun) -> AgentRun:
         self._runs[run.id] = run
         return run
@@ -584,3 +588,167 @@ async def test_agent_cleans_markdown_formatting_for_plain_text_channels() -> Non
     assert "* " not in res.response
     assert "1. Verify formatting" in res.response
     assert "• Status: Pending" in res.response
+
+
+@pytest.mark.asyncio
+async def test_agent_normalizes_naive_datetime_and_supports_relative_minutes() -> None:
+    uow = _FullFakeUnitOfWork()
+    uid = uuid.uuid4()
+    async with uow:
+        await uow.users.create(
+            User(
+                id=uid,
+                email="tz@example.com",
+                password_hash="hash",
+                timezone="Asia/Kolkata",
+            )
+        )
+        await uow.commit()
+
+    # 1. Naive due_at is localized in Asia/Kolkata (+05:30 -> UTC)
+    # 2. relative_minutes=15 schedules reminder cleanly without manual timestamp math
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="t1",
+                        name="create_task",
+                        arguments={
+                            "title": "Submit report",
+                            "due_at": "2026-12-23T15:30:00",
+                        },
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Task created.",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="r1",
+                        name="create_reminder",
+                        arguments={
+                            "title": "Drink water",
+                            "relative_minutes": 15,
+                        },
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Reminder set for 15 minutes from now.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+
+    res_task = await svc.handle_message(
+        user_id=uid,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Create task Submit report tomorrow 3:30 PM"),
+    )
+    assert res_task.status == "completed"
+
+    res_rem = await svc.handle_message(
+        user_id=uid,
+        channel=Channel.TELEGRAM,
+        payload=ChatRequestInput(message="Remind me in 15 minutes to drink water"),
+    )
+    assert res_rem.status == "completed"
+
+    async with uow:
+        tasks = await uow.tasks.list_for_user(uid)
+        reminders = await uow.reminders.list_for_user(uid)
+
+    assert len(tasks) == 1
+    assert tasks[0].due_at == datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+    assert len(reminders) == 1
+    assert reminders[0].title == "Drink water"
+
+
+@pytest.mark.asyncio
+async def test_agent_chains_create_task_then_reminder_and_self_corrects_args() -> None:
+    uow = _FullFakeUnitOfWork()
+    user_id = await _seed_user(uow)
+    future_iso = (datetime.now(tz=UTC) + timedelta(hours=1)).isoformat()
+
+    # Step 1: create_task -> triggers replan because user also asked to remind
+    # Step 2a: invalid create_reminder (missing schedule) -> triggers 1-shot self-correction
+    # Step 2b: valid create_reminder -> succeeds
+    # Step 3: compose response
+    mock_ai = MockAIProvider(
+        scripted_responses=[
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="c1",
+                        name="create_task",
+                        arguments={"title": "Pay electricity bill"},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="r_bad",
+                        name="create_reminder",
+                        arguments={"title": "Pay electricity bill"},
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        id="r_ok",
+                        name="create_reminder",
+                        arguments={
+                            "title": "Pay electricity bill",
+                            "scheduled_at": future_iso,
+                        },
+                    ),
+                ),
+                finish_reason="tool_calls",
+                provider="mock",
+                model="mock-model",
+            ),
+            AIResponse(
+                content="Created task and reminder for Pay electricity bill.",
+                provider="mock",
+                model="mock-model",
+            ),
+        ]
+    )
+    svc = AssistantService(uow=uow, ai_provider=mock_ai)
+    res = await svc.handle_message(
+        user_id=user_id,
+        channel=Channel.WEB,
+        payload=ChatRequestInput(message="Add Pay electricity bill and remind me in 1 hour"),
+    )
+
+    assert res.status == "completed"
+    assert [t.tool_name for t in res.tool_executions] == ["create_task", "create_reminder"]
+    async with uow:
+        assert len(await uow.tasks.list_for_user(user_id)) == 1
+        assert len(await uow.reminders.list_for_user(user_id)) == 1

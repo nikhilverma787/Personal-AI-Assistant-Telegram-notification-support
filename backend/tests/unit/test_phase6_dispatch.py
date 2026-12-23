@@ -96,6 +96,21 @@ class _ClaimingFakeReminderRepo:
     async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int:
         return self._attempt_counts.get(reminder_id, 0)
 
+    async def get_next_pending_scheduled_at(
+        self, *, lease_timeout_seconds: int = 300
+    ) -> datetime | None:
+        candidates = [
+            r.scheduled_at
+            for r in self._store.values()
+            if r.status in {ReminderStatus.SCHEDULED, ReminderStatus.RETRYABLE_FAILURE}
+        ]
+        candidates.extend(
+            r.claimed_at + timedelta(seconds=lease_timeout_seconds)
+            for r in self._store.values()
+            if r.status == ReminderStatus.PROCESSING and r.claimed_at is not None
+        )
+        return min(candidates) if candidates else None
+
 
 class _DispatchFakeUow(_FakeUnitOfWork):
     def __init__(self) -> None:

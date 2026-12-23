@@ -12,13 +12,16 @@ from typing import Any
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.application.interfaces.embedding_provider import EmbeddingProvider
 from app.application.interfaces.repositories import UnitOfWork
 from app.core.config import Settings
 from app.core.security import decode_access_token
 from app.domain.exceptions import DomainPermissionError
 from app.mcp.tools.registry import (
+    mcp_embedding_provider_ctx,
     mcp_uow_factory_ctx,
     mcp_user_id_ctx,
+    mcp_user_timezone_ctx,
     register_mcp_tools,
 )
 from mcp.server.fastmcp import FastMCP
@@ -60,12 +63,14 @@ class MCPAuthMiddleware:
         *,
         settings: Settings,
         uow_factory: Callable[[], UnitOfWork],
+        embedding_provider_factory: Callable[[], EmbeddingProvider | None] | None = None,
         rate_limit_requests: int = 60,
         rate_limit_window_seconds: float = 60.0,
     ) -> None:
         self._app = app
         self._settings = settings
         self._uow_factory = uow_factory
+        self._embedding_provider_factory = embedding_provider_factory
         self._limiter = _SlidingWindowRateLimiter(
             max_requests=rate_limit_requests,
             window_seconds=rate_limit_window_seconds,
@@ -85,7 +90,7 @@ class MCPAuthMiddleware:
         )
         await send({"type": "http.response.body", "body": body})
 
-    async def _authenticate(self, headers: dict[bytes, bytes]) -> uuid.UUID | None:
+    async def _authenticate(self, headers: dict[bytes, bytes]) -> tuple[uuid.UUID, str] | None:
         auth_raw = headers.get(b"authorization", b"").decode("latin-1").strip()
         if not auth_raw.lower().startswith("bearer "):
             return None
@@ -99,7 +104,9 @@ class MCPAuthMiddleware:
             if self._settings.mcp_auth_token
             else ""
         )
-        if configured_mcp_token and hmac.compare_digest(token, configured_mcp_token):
+        if configured_mcp_token and hmac.compare_digest(
+            token.encode("utf-8"), configured_mcp_token.encode("utf-8")
+        ):
             raw_user_id = headers.get(b"x-user-id", b"").decode("latin-1").strip()
             if not raw_user_id:
                 return None
@@ -110,7 +117,7 @@ class MCPAuthMiddleware:
             uow = self._uow_factory()
             async with uow:
                 user = await uow.users.get_by_id(candidate_id)
-                return user.id if user else None
+                return (user.id, user.timezone) if user else None
 
         # Option 2: User JWT bearer token
         try:
@@ -125,7 +132,7 @@ class MCPAuthMiddleware:
         uow = self._uow_factory()
         async with uow:
             user = await uow.users.get_by_id(user_id)
-            return user.id if user else None
+            return (user.id, user.timezone) if user else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -133,8 +140,8 @@ class MCPAuthMiddleware:
             return
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        user_id = await self._authenticate(headers)
-        if user_id is None:
+        auth_result = await self._authenticate(headers)
+        if auth_result is None:
             await self._send_json_error(
                 send,
                 401,
@@ -142,6 +149,7 @@ class MCPAuthMiddleware:
                 "Valid MCP authentication credentials and user identity are required.",
             )
             return
+        user_id, user_timezone = auth_result
 
         if not self._limiter.allow(str(user_id)):
             await self._send_json_error(
@@ -152,13 +160,20 @@ class MCPAuthMiddleware:
             )
             return
 
+        embedding_provider = (
+            self._embedding_provider_factory() if self._embedding_provider_factory else None
+        )
         user_token = mcp_user_id_ctx.set(user_id)
+        tz_token = mcp_user_timezone_ctx.set(user_timezone or "UTC")
         uow_token = mcp_uow_factory_ctx.set(self._uow_factory)
+        emb_token = mcp_embedding_provider_ctx.set(embedding_provider)
         try:
             await self._app(scope, receive, send)
         finally:
             mcp_user_id_ctx.reset(user_token)
+            mcp_user_timezone_ctx.reset(tz_token)
             mcp_uow_factory_ctx.reset(uow_token)
+            mcp_embedding_provider_ctx.reset(emb_token)
 
 
 def create_mcp_server() -> FastMCP:
@@ -180,6 +195,7 @@ def build_authenticated_mcp_asgi(
     mcp: FastMCP,
     settings: Settings,
     uow_factory: Callable[[], UnitOfWork],
+    embedding_provider_factory: Callable[[], EmbeddingProvider | None] | None = None,
     rate_limit_requests: int = 60,
 ) -> tuple[ASGIApp, Any]:
     """Build the authenticated ASGI app and return (asgi_app, streamable_http_starlette)."""
@@ -188,6 +204,7 @@ def build_authenticated_mcp_asgi(
         starlette_app,
         settings=settings,
         uow_factory=uow_factory,
+        embedding_provider_factory=embedding_provider_factory,
         rate_limit_requests=rate_limit_requests,
     )
     return wrapped, starlette_app

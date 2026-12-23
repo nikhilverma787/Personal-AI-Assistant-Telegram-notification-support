@@ -93,6 +93,17 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
+def _is_noisy_health_access_log(record: logging.LogRecord) -> bool:
+    """Filter out repetitive successful /health probe lines from uvicorn.access."""
+    msg = record.getMessage()
+    return ('"GET /health/' in msg or '"GET / HTTP/' in msg) and " 200" in msg
+
+
+class _DropHealthProbeFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _is_noisy_health_access_log(record)
+
+
 def configure_logging(
     *,
     log_level: str = "INFO",
@@ -112,6 +123,13 @@ def configure_logging(
         uv_logger = logging.getLogger(logger_name)
         uv_logger.handlers.clear()
         uv_logger.propagate = True
+        if logger_name == "uvicorn.access":
+            uv_logger.filters.clear()
+            uv_logger.addFilter(_DropHealthProbeFilter())
+
+    # Silence verbose per-request INFO chatter from httpx/httpcore internal polling
+    for quiet_logger in ("httpx", "httpcore"):
+        logging.getLogger(quiet_logger).setLevel(logging.WARNING)
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -128,30 +146,32 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
 
         try:
-            response = await call_next(request)
-        except Exception:
+            try:
+                response = await call_next(request)
+            except Exception:
+                duration_ms = round((time.perf_counter() - start) * 1000, 2)
+                self._logger.exception(
+                    "HTTP request failed",
+                    extra={
+                        "method": request.method,
+                        "path": request.url.path,
+                        "duration_ms": duration_ms,
+                    },
+                )
+                raise
+
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
-            self._logger.exception(
-                "HTTP request failed",
-                extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "duration_ms": duration_ms,
-                },
-            )
-            raise
+            response.headers[REQUEST_ID_HEADER] = request_id
+            if not (request.url.path.startswith("/health/") and response.status_code < 400):
+                self._logger.info(
+                    "HTTP request completed",
+                    extra={
+                        "method": request.method,
+                        "path": request.url.path,
+                        "status_code": response.status_code,
+                        "duration_ms": duration_ms,
+                    },
+                )
+            return response
         finally:
             _request_id_ctx.reset(token)
-
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        response.headers[REQUEST_ID_HEADER] = request_id
-        self._logger.info(
-            "HTTP request completed",
-            extra={
-                "method": request.method,
-                "path": request.url.path,
-                "status_code": response.status_code,
-                "duration_ms": duration_ms,
-            },
-        )
-        return response

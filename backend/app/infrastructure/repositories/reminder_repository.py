@@ -165,6 +165,21 @@ class SqlAlchemyReminderRepository:
         if inserted_id is None:
             return False
 
+        # Do not overwrite a reminder that already reached a terminal status while in flight
+        current = await self._session.scalar(
+            select(ReminderModel)
+            .where(
+                ReminderModel.id == reminder.id,
+                ReminderModel.user_id == reminder.user_id,
+            )
+            .with_for_update()
+        )
+        if current is not None and current.status in {
+            ReminderStatus.CANCELLED.value,
+            ReminderStatus.DELIVERED.value,
+        }:
+            return False
+
         await self.update(reminder)
         return True
 
@@ -174,3 +189,32 @@ class SqlAlchemyReminderRepository:
             ReminderDeliveryModel.reminder_id == reminder_id
         )
         return int((await self._session.scalar(stmt)) or 0)
+
+    async def get_next_pending_scheduled_at(
+        self,
+        *,
+        lease_timeout_seconds: int = 300,
+    ) -> datetime | None:
+        """Return earliest pending scheduled_at or stale-processing lease expiry, if any."""
+        from datetime import timedelta
+
+        pending_stmt = select(func.min(ReminderModel.scheduled_at)).where(
+            ReminderModel.status.in_(
+                [
+                    ReminderStatus.SCHEDULED.value,
+                    ReminderStatus.RETRYABLE_FAILURE.value,
+                ]
+            )
+        )
+        processing_stmt = select(func.min(ReminderModel.claimed_at)).where(
+            ReminderModel.status == ReminderStatus.PROCESSING.value,
+            ReminderModel.claimed_at.is_not(None),
+        )
+        pending_due = await self._session.scalar(pending_stmt)
+        oldest_claimed = await self._session.scalar(processing_stmt)
+        candidates: list[datetime] = []
+        if isinstance(pending_due, datetime):
+            candidates.append(pending_due)
+        if isinstance(oldest_claimed, datetime):
+            candidates.append(oldest_claimed + timedelta(seconds=lease_timeout_seconds))
+        return min(candidates) if candidates else None

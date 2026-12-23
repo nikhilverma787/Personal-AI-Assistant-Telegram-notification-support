@@ -13,17 +13,17 @@ export interface RequestOptions {
 export class ApiClient {
   private readonly baseUrl: string;
   private tokenProvider: (() => string | null) | null = null;
-  private unauthorizedHandler: (() => void) | null = null;
+  private unauthorizedHandler: ((failedToken: string | null) => void) | null = null;
 
   constructor(baseUrl = DEFAULT_BASE_URL) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
-  setTokenProvider(provider: () => string | null): void {
+  setTokenProvider(provider: (() => string | null) | null): void {
     this.tokenProvider = provider;
   }
 
-  setUnauthorizedHandler(handler: () => void): void {
+  setUnauthorizedHandler(handler: ((failedToken: string | null) => void) | null): void {
     this.unauthorizedHandler = handler;
   }
 
@@ -36,23 +36,26 @@ export class ApiClient {
       ...headers,
     };
 
+    let usedToken: string | null = null;
     if (!skipAuth && this.tokenProvider) {
-      const token = this.tokenProvider();
-      if (token) {
-        requestHeaders.Authorization = `Bearer ${token}`;
+      usedToken = this.tokenProvider();
+      if (usedToken) {
+        requestHeaders.Authorization = `Bearer ${usedToken}`;
       }
     }
 
-    let serializedBody: string | undefined;
-    if (body !== undefined) {
+    let requestBody: BodyInit | undefined;
+    if (body instanceof FormData) {
+      requestBody = body;
+    } else if (body !== undefined) {
       requestHeaders["Content-Type"] = "application/json";
-      serializedBody = JSON.stringify(body);
+      requestBody = JSON.stringify(body);
     }
 
     const response = await fetch(url, {
       method,
       headers: requestHeaders,
-      body: serializedBody,
+      body: requestBody,
       signal,
     });
 
@@ -72,14 +75,8 @@ export class ApiClient {
         // Response body was not JSON; preserve status-based error.
       }
 
-      const loweredMessage = message.toLowerCase();
-      if (
-        !skipAuth &&
-        (response.status === 401 ||
-          (response.status === 403 &&
-            (loweredMessage.includes("token") || loweredMessage.includes("auth"))))
-      ) {
-        this.unauthorizedHandler?.();
+      if (!skipAuth && response.status === 401) {
+        this.unauthorizedHandler?.(usedToken);
       }
 
       throw new ApiClientError(message, response.status, code, requestId);

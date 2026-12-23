@@ -9,11 +9,17 @@ export class HealthService {
   }
 
   getLiveness(signal?: AbortSignal): Promise<LivenessStatus> {
-    return this.client.request<LivenessStatus>("/health/live", { signal });
+    return this.client.request<LivenessStatus>("/health/live", {
+      signal,
+      skipAuth: true,
+    });
   }
 
   getReadiness(signal?: AbortSignal): Promise<ReadinessStatus> {
-    return this.client.request<ReadinessStatus>("/health/ready", { signal });
+    return this.client.request<ReadinessStatus>("/health/ready", {
+      signal,
+      skipAuth: true,
+    });
   }
 }
 

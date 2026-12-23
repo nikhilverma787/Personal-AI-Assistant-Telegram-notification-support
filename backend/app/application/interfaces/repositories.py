@@ -14,6 +14,12 @@ from app.domain.conversations.entities import (
     Message,
     ToolExecution,
 )
+from app.domain.knowledge.entities import (
+    ConversationSummary,
+    KnowledgeChunk,
+    KnowledgeDocument,
+    KnowledgeSearchHit,
+)
 from app.domain.memory.entities import Memory
 from app.domain.reminders.entities import Reminder, ReminderDelivery, ReminderStatus
 from app.domain.tasks.entities import Task, TaskPriority, TaskStatus
@@ -24,6 +30,7 @@ class UserRepository(Protocol):
     """Persistence contract for User aggregates."""
 
     async def get_by_id(self, user_id: uuid.UUID) -> User | None: ...
+    async def get_by_ids(self, user_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, User]: ...
     async def get_by_email(self, email: str) -> User | None: ...
     async def get_by_telegram_id(self, telegram_id: int) -> User | None: ...
     async def create(self, user: User) -> User: ...
@@ -35,6 +42,7 @@ class TaskRepository(Protocol):
 
     async def create(self, task: Task) -> Task: ...
     async def get_by_id_for_user(self, task_id: uuid.UUID, user_id: uuid.UUID) -> Task | None: ...
+    async def get_by_ids(self, task_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Task]: ...
     async def list_for_user(
         self,
         user_id: uuid.UUID,
@@ -81,6 +89,9 @@ class ReminderRepository(Protocol):
         delivery: ReminderDelivery,
     ) -> bool: ...
     async def count_delivery_attempts(self, reminder_id: uuid.UUID) -> int: ...
+    async def get_next_pending_scheduled_at(
+        self, *, lease_timeout_seconds: int = 300
+    ) -> datetime | None: ...
 
 
 class MemoryRepository(Protocol):
@@ -95,7 +106,61 @@ class MemoryRepository(Protocol):
         category: str | None = None,
         limit: int = 20,
     ) -> Sequence[Memory]: ...
+    async def hybrid_search_for_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        query: str,
+        query_embedding: Sequence[float] | None = None,
+        category: str | None = None,
+        limit: int = 10,
+    ) -> Sequence[Memory]: ...
     async def delete_for_user(self, memory_id: uuid.UUID, user_id: uuid.UUID) -> bool: ...
+
+
+class KnowledgeRepository(Protocol):
+    """Persistence contract for RAG knowledge documents, chunks, and summaries."""
+
+    async def create_document_with_chunks(
+        self,
+        document: KnowledgeDocument,
+        chunks: Sequence[KnowledgeChunk],
+    ) -> KnowledgeDocument: ...
+    async def list_documents_for_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Sequence[KnowledgeDocument]: ...
+    async def get_document_for_user(
+        self,
+        document_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> KnowledgeDocument | None: ...
+    async def delete_document_for_user(
+        self,
+        document_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool: ...
+    async def hybrid_search_chunks(
+        self,
+        user_id: uuid.UUID,
+        *,
+        query: str,
+        query_embedding: Sequence[float] | None = None,
+        document_id: uuid.UUID | None = None,
+        limit: int = 5,
+    ) -> Sequence[KnowledgeSearchHit]: ...
+    async def get_conversation_summary(
+        self,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> ConversationSummary | None: ...
+    async def upsert_conversation_summary(
+        self,
+        summary: ConversationSummary,
+    ) -> ConversationSummary: ...
 
 
 class ConversationRepository(Protocol):
@@ -131,6 +196,7 @@ class AgentRunRepository(Protocol):
     """Persistence contract for agent execution audit logs."""
 
     async def create_run(self, run: AgentRun) -> AgentRun: ...
+    async def get_run_by_id(self, run_id: uuid.UUID, user_id: uuid.UUID) -> AgentRun | None: ...
     async def update_run(self, run: AgentRun) -> AgentRun: ...
     async def add_tool_execution(self, execution: ToolExecution) -> ToolExecution: ...
     async def list_runs_for_user(
@@ -181,6 +247,9 @@ class UnitOfWork(Protocol):
 
     @property
     def memories(self) -> MemoryRepository: ...
+
+    @property
+    def knowledge(self) -> KnowledgeRepository: ...
 
     @property
     def conversations(self) -> ConversationRepository: ...

@@ -18,6 +18,7 @@ export const TasksPage = observer(function TasksPage() {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [dueLocal, setDueLocal] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -29,16 +30,33 @@ export const TasksPage = observer(function TasksPage() {
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
   useEffect(() => {
+    taskStore.clearFeedback();
     void taskStore.loadTasks();
   }, [taskStore]);
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
+    setFormError(null);
+    if (!title.trim()) {
+      setFormError("Task title must not be empty.");
+      return;
+    }
+    let dueUtcIso: string | null = null;
+    if (dueLocal) {
+      try {
+        dueUtcIso = toUtcIsoFromLocalInput(dueLocal, authStore.userTimezone);
+      } catch (error) {
+        setFormError(
+          error instanceof Error ? error.message : "Please provide a valid due date.",
+        );
+        return;
+      }
+    }
     const ok = await taskStore.createTask({
-      title,
-      description,
+      title: title.trim(),
+      description: description.trim(),
       priority,
-      due_at: dueLocal ? toUtcIsoFromLocalInput(dueLocal) : null,
+      due_at: dueUtcIso,
     });
     if (ok) {
       setTitle("");
@@ -50,23 +68,42 @@ export const TasksPage = observer(function TasksPage() {
   };
 
   const startEdit = (task: Task) => {
+    setFormError(null);
     setEditingTask(task);
     setEditTitle(task.title);
     setEditDescription(task.description);
     setEditPriority(task.priority);
     setEditStatus(task.status);
-    setEditDueLocal(task.due_at ? toLocalDateTimeInputValue(task.due_at) : "");
+    setEditDueLocal(
+      task.due_at ? toLocalDateTimeInputValue(task.due_at, authStore.userTimezone) : "",
+    );
   };
 
   const handleUpdate = async (event: FormEvent) => {
     event.preventDefault();
     if (!editingTask) return;
+    setFormError(null);
+    if (!editTitle.trim()) {
+      setFormError("Task title must not be empty.");
+      return;
+    }
+    let dueUtcIso: string | null = null;
+    if (editDueLocal) {
+      try {
+        dueUtcIso = toUtcIsoFromLocalInput(editDueLocal, authStore.userTimezone);
+      } catch (error) {
+        setFormError(
+          error instanceof Error ? error.message : "Please provide a valid due date.",
+        );
+        return;
+      }
+    }
     const ok = await taskStore.updateTask(editingTask.id, {
-      title: editTitle,
-      description: editDescription,
+      title: editTitle.trim(),
+      description: editDescription.trim(),
       priority: editPriority,
       status: editStatus,
-      due_at: editDueLocal ? toUtcIsoFromLocalInput(editDueLocal) : null,
+      due_at: dueUtcIso,
       clear_due_at: !editDueLocal && Boolean(editingTask.due_at),
     });
     if (ok) {
@@ -76,10 +113,10 @@ export const TasksPage = observer(function TasksPage() {
 
   const handleConfirmDelete = async () => {
     if (!taskToDelete) return;
-    const ok = await taskStore.deleteTask(taskToDelete.id);
-    if (ok) {
-      setTaskToDelete(null);
-    }
+    const id = taskToDelete.id;
+    setFormError(null);
+    setTaskToDelete(null);
+    await taskStore.deleteTask(id);
   };
 
   return (
@@ -97,6 +134,7 @@ export const TasksPage = observer(function TasksPage() {
           type="button"
           onClick={() => {
             taskStore.clearFeedback();
+            setFormError(null);
             setShowCreateForm((prev) => !prev);
           }}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
@@ -105,16 +143,16 @@ export const TasksPage = observer(function TasksPage() {
         </button>
       </div>
 
-      {taskStore.errorMessage ? (
+      {formError || taskStore.errorMessage ? (
         <div
           role="alert"
           className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
         >
-          {taskStore.errorMessage}
+          {formError || taskStore.errorMessage}
         </div>
       ) : null}
 
-      {taskStore.successMessage ? (
+      {!formError && !taskStore.errorMessage && taskStore.successMessage ? (
         <div
           role="status"
           className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"
@@ -316,7 +354,10 @@ export const TasksPage = observer(function TasksPage() {
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setEditingTask(null)}
+                      onClick={() => {
+                        setFormError(null);
+                        setEditingTask(null);
+                      }}
                       className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700"
                     >
                       Cancel
@@ -368,7 +409,10 @@ export const TasksPage = observer(function TasksPage() {
                     {task.status !== "completed" && task.status !== "cancelled" ? (
                       <button
                         type="button"
-                        onClick={() => void taskStore.completeTask(task.id)}
+                        onClick={() => {
+                          setFormError(null);
+                          void taskStore.completeTask(task.id);
+                        }}
                         disabled={taskStore.isSubmitting}
                         className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
                       >
@@ -377,15 +421,17 @@ export const TasksPage = observer(function TasksPage() {
                     ) : null}
                     <button
                       type="button"
+                      disabled={taskStore.isSubmitting}
                       onClick={() => startEdit(task)}
-                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                     >
                       Edit
                     </button>
                     <button
                       type="button"
+                      disabled={taskStore.isSubmitting}
                       onClick={() => setTaskToDelete(task)}
-                      className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
                     >
                       Delete
                     </button>

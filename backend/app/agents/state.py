@@ -24,6 +24,8 @@ class AgentGraphState(TypedDict, total=False):
     # Loaded context
     history: list[ChatMessage]
     memories_context: list[str]
+    knowledge_context: list[str]
+    episodic_summary: str | None
 
     # Planning & governance
     intent: IntentType
@@ -43,6 +45,8 @@ class AgentGraphState(TypedDict, total=False):
     should_replan: bool
     fast_path_used: bool
     hallucination_retried: bool
+    argument_retried: bool
+    validation_feedback: str | None
     final_response: str
     run_status: str
     error_code: str | None

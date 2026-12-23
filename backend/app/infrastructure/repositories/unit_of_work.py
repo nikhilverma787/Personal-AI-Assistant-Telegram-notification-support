@@ -8,6 +8,7 @@ from app.infrastructure.repositories.agent_run_repository import SqlAlchemyAgent
 from app.infrastructure.repositories.conversation_repository import (
     SqlAlchemyConversationRepository,
 )
+from app.infrastructure.repositories.knowledge_repository import SqlAlchemyKnowledgeRepository
 from app.infrastructure.repositories.memory_repository import SqlAlchemyMemoryRepository
 from app.infrastructure.repositories.reminder_repository import SqlAlchemyReminderRepository
 from app.infrastructure.repositories.task_repository import SqlAlchemyTaskRepository
@@ -28,6 +29,7 @@ class SqlAlchemyUnitOfWork:
         self.tasks = SqlAlchemyTaskRepository(self._session)
         self.reminders = SqlAlchemyReminderRepository(self._session)
         self.memories = SqlAlchemyMemoryRepository(self._session)
+        self.knowledge = SqlAlchemyKnowledgeRepository(self._session)
         self.conversations = SqlAlchemyConversationRepository(self._session)
         self.agent_runs = SqlAlchemyAgentRunRepository(self._session)
         self.telegram = SqlAlchemyTelegramRepository(self._session)

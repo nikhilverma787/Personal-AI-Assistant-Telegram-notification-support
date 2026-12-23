@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel
@@ -73,6 +74,11 @@ class DispatchRemindersService:
         self._retry_backoff_seconds = retry_backoff_seconds
         self._max_delivery_attempts = max_delivery_attempts
 
+    @property
+    def lease_timeout_seconds(self) -> int:
+        """Return processing lease timeout in seconds."""
+        return self._lease_timeout_seconds
+
     async def dispatch_due(self, *, now: datetime | None = None) -> DispatchResultDTO:
         """Claim due reminders in a short transaction, send outside locks, and persist status."""
         current_time = now or datetime.now(tz=UTC)
@@ -89,28 +95,60 @@ class DispatchRemindersService:
             )
             await self._uow.commit()
 
+        if not claimed:
+            logger.debug("Reminder dispatch check: no due reminders")
+            return DispatchResultDTO(
+                claimed=0,
+                delivered=0,
+                retryable_failures=0,
+                permanent_failures=0,
+                skipped_duplicates=0,
+            )
+
         delivered_count = 0
         retryable_count = 0
         permanent_count = 0
         skipped_count = 0
 
+        # Batch-load users and linked tasks in a single UoW roundtrip (no N+1 queries)
+        unique_user_ids = list({r.user_id for r in claimed})
+        unique_task_ids = list({r.task_id for r in claimed if r.task_id is not None})
+        users_by_id: dict[uuid.UUID, Any] = {}
+        tasks_by_id: dict[uuid.UUID, Any] = {}
+        async with self._uow:
+            get_users_batch = getattr(self._uow.users, "get_by_ids", None)
+            if callable(get_users_batch):
+                users_by_id = await get_users_batch(unique_user_ids)
+            else:
+                for uid in unique_user_ids:
+                    u = await self._uow.users.get_by_id(uid)
+                    if u is not None:
+                        users_by_id[uid] = u
+
+            get_tasks_batch = getattr(self._uow.tasks, "get_by_ids", None)
+            if unique_task_ids and callable(get_tasks_batch):
+                tasks_by_id = await get_tasks_batch(unique_task_ids)
+            elif unique_task_ids:
+                for r in claimed:
+                    if r.task_id is not None and r.task_id not in tasks_by_id:
+                        t = await self._uow.tasks.get_by_id_for_user(r.task_id, r.user_id)
+                        if t is not None:
+                            tasks_by_id[r.task_id] = t
+
         for reminder in claimed:
-            linked_task_title: str | None = None
-            async with self._uow:
-                user = await self._uow.users.get_by_id(reminder.user_id)
-                if reminder.task_id is not None:
-                    linked_task = await self._uow.tasks.get_by_id_for_user(
-                        reminder.task_id,
-                        reminder.user_id,
-                    )
-                    if linked_task is not None:
-                        linked_task_title = linked_task.title
+            user = users_by_id.get(reminder.user_id)
+            linked_task = tasks_by_id.get(reminder.task_id) if reminder.task_id else None
+            linked_task_title = (
+                linked_task.title
+                if linked_task is not None and linked_task.user_id == reminder.user_id
+                else None
+            )
 
             if user is None or user.telegram_id is None:
                 reminder.status = ReminderStatus.PERMANENT_FAILURE
                 reminder.updated_at = current_time
                 async with self._uow:
-                    await self._uow.reminders.record_delivery_attempt(
+                    recorded = await self._uow.reminders.record_delivery_attempt(
                         reminder=reminder,
                         delivery=ReminderDelivery(
                             id=uuid.uuid4(),
@@ -121,7 +159,10 @@ class DispatchRemindersService:
                         ),
                     )
                     await self._uow.commit()
-                permanent_count += 1
+                if recorded:
+                    permanent_count += 1
+                else:
+                    skipped_count += 1
                 continue
 
             delivered_key = f"rem-delivered:{reminder.id}:{int(reminder.scheduled_at.timestamp())}"
@@ -149,16 +190,14 @@ class DispatchRemindersService:
                         seconds=self._retry_backoff_seconds * attempt_number
                     )
                     reminder.claimed_at = None
-                    retryable_count += 1
                     delivery_status = "retryable_failure"
                 else:
                     reminder.status = ReminderStatus.PERMANENT_FAILURE
-                    permanent_count += 1
                     delivery_status = "permanent_failure"
 
                 reminder.updated_at = current_time
                 async with self._uow:
-                    await self._uow.reminders.record_delivery_attempt(
+                    recorded = await self._uow.reminders.record_delivery_attempt(
                         reminder=reminder,
                         delivery=ReminderDelivery(
                             id=uuid.uuid4(),
@@ -170,6 +209,12 @@ class DispatchRemindersService:
                         ),
                     )
                     await self._uow.commit()
+                if not recorded:
+                    skipped_count += 1
+                elif is_retryable:
+                    retryable_count += 1
+                else:
+                    permanent_count += 1
                 continue
 
             reminder.status = ReminderStatus.DELIVERED

@@ -1,37 +1,48 @@
 import { observer } from "mobx-react-lite";
 import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useStores } from "../../hooks/useStores";
+import { COMMON_TIMEZONES, getBrowserTimezone } from "../../utils/datetime";
 
 export const AuthPage = observer(function AuthPage() {
   const { authStore } = useStores();
   const navigate = useNavigate();
+  const location = useLocation();
+  const fromPath =
+    (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/";
+
+  const browserTz = getBrowserTimezone();
+  const timezoneOptions = COMMON_TIMEZONES.includes(
+    browserTz as (typeof COMMON_TIMEZONES)[number],
+  )
+    ? [...COMMON_TIMEZONES]
+    : [browserTz, ...COMMON_TIMEZONES];
 
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [timezone, setTimezone] = useState("UTC");
+  const [timezone, setTimezone] = useState(browserTz);
 
   if (authStore.isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={fromPath} replace />;
   }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     let ok = false;
     if (mode === "login") {
-      ok = await authStore.login(email, password);
+      ok = await authStore.login(email.trim(), password);
     } else {
       ok = await authStore.register({
-        email,
+        email: email.trim(),
         password,
-        display_name: displayName,
+        display_name: displayName.trim(),
         timezone,
       });
     }
     if (ok) {
-      navigate("/");
+      navigate(fromPath, { replace: true });
     }
   };
 
@@ -45,7 +56,7 @@ export const AuthPage = observer(function AuthPage() {
           <button
             type="button"
             onClick={() => {
-              authStore.errorMessage = null;
+              authStore.clearError();
               setMode(mode === "login" ? "register" : "login");
             }}
             className="text-sm font-medium text-slate-600 underline hover:text-slate-900"
@@ -141,11 +152,11 @@ export const AuthPage = observer(function AuthPage() {
                   onChange={(e) => setTimezone(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 >
-                  <option value="UTC">UTC</option>
-                  <option value="Asia/Kolkata">Asia/Kolkata</option>
-                  <option value="America/New_York">America/New_York</option>
-                  <option value="America/Los_Angeles">America/Los_Angeles</option>
-                  <option value="Europe/London">Europe/London</option>
+                  {timezoneOptions.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
                 </select>
               </div>
             </>

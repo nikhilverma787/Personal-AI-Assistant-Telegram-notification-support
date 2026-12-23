@@ -23,8 +23,11 @@ from app.main import create_app
 from app.workers.telegram_webhook import (
     build_webhook_url,
     delete_telegram_webhook,
+    extract_quick_tunnel_url,
+    fetch_tunnel_public_url,
     get_telegram_webhook_info,
     set_telegram_webhook,
+    sync_telegram_tunnel_webhook_once,
 )
 from tests.unit.test_phase4_agent import _FullFakeUnitOfWork
 
@@ -477,3 +480,149 @@ async def test_telegram_webhook_registration_helpers() -> None:
     assert any(u.endswith("/setWebhook") for u in requests_seen)
     assert any(u.endswith("/getWebhookInfo") for u in requests_seen)
     assert any(u.endswith("/deleteWebhook") for u in requests_seen)
+
+
+@pytest.mark.asyncio
+async def test_telegram_tunnel_auto_sync_helpers() -> None:
+    assert (
+        extract_quick_tunnel_url({"hostname": "demo-one.trycloudflare.com"})
+        == "https://demo-one.trycloudflare.com"
+    )
+    assert (
+        extract_quick_tunnel_url({"hostname": "https://demo-two.trycloudflare.com/"})
+        == "https://demo-two.trycloudflare.com"
+    )
+    assert extract_quick_tunnel_url({"hostname": ""}) is None
+    assert extract_quick_tunnel_url(None) is None
+
+    # Fallback to /metrics when /quicktunnel returns 404
+    def metrics_only_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/quicktunnel":
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            text=(
+                "cloudflared_tunnel_user_hostnames_counts"
+                '{userHostname="https://from-metrics.trycloudflare.com"} 1\n'
+            ),
+        )
+
+    assert (
+        await fetch_tunnel_public_url(
+            metrics_url="http://telegram-tunnel:20241",
+            transport=httpx.MockTransport(metrics_only_handler),
+        )
+        == "https://from-metrics.trycloudflare.com"
+    )
+
+    current_host = "first-tunnel.trycloudflare.com"
+    registered_urls: list[str] = []
+
+    def tunnel_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/quicktunnel":
+            return httpx.Response(200, json={"hostname": current_host})
+        return httpx.Response(404)
+
+    def telegram_handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        payload = _json.loads(request.content.decode("utf-8"))
+        registered_urls.append(str(payload["url"]))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    tunnel_transport = httpx.MockTransport(tunnel_handler)
+    tg_transport = httpx.MockTransport(telegram_handler)
+
+    # First sync registers webhook
+    synced_1 = await sync_telegram_tunnel_webhook_once(
+        metrics_url="http://telegram-tunnel:20241",
+        bot_token="bot-token",
+        webhook_secret="webhook-secret",
+        last_synced_url=None,
+        tunnel_transport=tunnel_transport,
+        telegram_transport=tg_transport,
+    )
+    assert synced_1 == "https://first-tunnel.trycloudflare.com"
+    assert registered_urls == ["https://first-tunnel.trycloudflare.com/api/v1/telegram/webhook"]
+
+    # Same URL does not trigger redundant setWebhook calls
+    synced_2 = await sync_telegram_tunnel_webhook_once(
+        metrics_url="http://telegram-tunnel:20241",
+        bot_token="bot-token",
+        webhook_secret="webhook-secret",
+        last_synced_url=synced_1,
+        tunnel_transport=tunnel_transport,
+        telegram_transport=tg_transport,
+    )
+    assert synced_2 == "https://first-tunnel.trycloudflare.com"
+    assert len(registered_urls) == 1
+
+    # Rotating tunnel URL triggers a fresh setWebhook registration
+    current_host = "second-tunnel.trycloudflare.com"
+    synced_3 = await sync_telegram_tunnel_webhook_once(
+        metrics_url="http://telegram-tunnel:20241",
+        bot_token="bot-token",
+        webhook_secret="webhook-secret",
+        last_synced_url=synced_2,
+        tunnel_transport=tunnel_transport,
+        telegram_transport=tg_transport,
+    )
+    assert synced_3 == "https://second-tunnel.trycloudflare.com"
+    assert registered_urls[-1] == "https://second-tunnel.trycloudflare.com/api/v1/telegram/webhook"
+
+    # Telegram 400 description is surfaced in TelegramDeliveryError
+    def failing_telegram_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "ok": False,
+                "error_code": 400,
+                "description": "Bad Request: failed to resolve host",
+            },
+        )
+
+    with pytest.raises(TelegramDeliveryError, match="failed to resolve host"):
+        await sync_telegram_tunnel_webhook_once(
+            metrics_url="http://telegram-tunnel:20241",
+            bot_token="bot-token",
+            webhook_secret="webhook-secret",
+            last_synced_url=None,
+            tunnel_transport=tunnel_transport,
+            telegram_transport=httpx.MockTransport(failing_telegram_handler),
+        )
+
+    # Pre-health check skips calling Telegram setWebhook until public /health/live is 200
+    tg_calls_during_wait = 0
+
+    def counting_telegram_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal tg_calls_during_wait
+        tg_calls_during_wait += 1
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    pending_result = await sync_telegram_tunnel_webhook_once(
+        metrics_url="http://telegram-tunnel:20241",
+        bot_token="bot-token",
+        webhook_secret="webhook-secret",
+        last_synced_url=None,
+        verify_public_health=True,
+        tunnel_transport=tunnel_transport,
+        public_health_transport=httpx.MockTransport(lambda _req: httpx.Response(530)),
+        telegram_transport=httpx.MockTransport(counting_telegram_handler),
+    )
+    assert pending_result is None
+    assert tg_calls_during_wait == 0
+
+    ready_result = await sync_telegram_tunnel_webhook_once(
+        metrics_url="http://telegram-tunnel:20241",
+        bot_token="bot-token",
+        webhook_secret="webhook-secret",
+        last_synced_url=None,
+        verify_public_health=True,
+        tunnel_transport=tunnel_transport,
+        public_health_transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, json={"status": "live"})
+        ),
+        telegram_transport=httpx.MockTransport(counting_telegram_handler),
+    )
+    assert ready_result == "https://second-tunnel.trycloudflare.com"
+    assert tg_calls_during_wait == 1

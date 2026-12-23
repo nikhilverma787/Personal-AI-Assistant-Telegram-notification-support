@@ -47,10 +47,20 @@ export class AppStatusStore {
         if (requestToken !== this.activeRequestToken) {
           return;
         }
+        this.liveness = null;
+        this.readiness = null;
         this.errorMessage =
           error instanceof Error ? error.message : "Failed to verify backend health.";
         this.isLoading = false;
       });
     }
+  }
+
+  reset(): void {
+    this.activeRequestToken += 1;
+    this.liveness = null;
+    this.readiness = null;
+    this.isLoading = false;
+    this.errorMessage = null;
   }
 }

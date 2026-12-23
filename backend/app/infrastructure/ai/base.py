@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
+
+import httpx
 
 from app.application.interfaces.ai_provider import ModelCapabilities, ToolDefinition
 from app.core.exceptions import ValidationError
@@ -72,3 +75,84 @@ def parse_retry_after_seconds(header_value: str | None) -> float | None:
         return parsed if parsed >= 0 else None
     except ValueError:
         return None
+
+
+def extract_upstream_error_detail(response: httpx.Response) -> str:
+    """Extract a concise non-secret error message from an upstream provider HTTP error."""
+    try:
+        payload = response.json()
+    except ValueError:
+        text = response.text.strip()
+        return text[:300] if text else ""
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])[:300]
+        if payload.get("message"):
+            return str(payload["message"])[:300]
+    return ""
+
+
+def sanitize_tool_schema(
+    schema: dict[str, Any],
+    *,
+    use_nullable: bool = True,
+) -> dict[str, Any]:
+    """Resolve $defs/$ref and simplify Pydantic JSON Schema for LLM tool-calling APIs."""
+    defs = schema.get("$defs") or {}
+    allowed_keys = (
+        ("type", "description", "enum", "properties", "required", "items", "nullable")
+        if use_nullable
+        else ("type", "description", "enum", "properties", "required", "items")
+    )
+
+    def _resolve(node: Any) -> Any:
+        if not isinstance(node, dict):
+            return node
+
+        if "$ref" in node:
+            ref_name = str(node["$ref"]).rsplit("/", 1)[-1]
+            resolved = defs.get(ref_name, {})
+            merged = {**resolved, **{k: v for k, v in node.items() if k != "$ref"}}
+            return _resolve(merged)
+
+        if "anyOf" in node and isinstance(node["anyOf"], list):
+            non_null = [
+                opt
+                for opt in node["anyOf"]
+                if not (isinstance(opt, dict) and opt.get("type") == "null")
+            ]
+            chosen = non_null[0] if non_null else {"type": "string"}
+            resolved_choice = _resolve(chosen)
+            if isinstance(resolved_choice, dict):
+                result = dict(resolved_choice)
+                if "description" in node and "description" not in result:
+                    result["description"] = node["description"]
+                if len(non_null) < len(node["anyOf"]):
+                    if use_nullable:
+                        result["nullable"] = True
+                    elif isinstance(result.get("type"), str):
+                        result["type"] = [result["type"], "null"]
+                    elif "enum" in result:
+                        return {"anyOf": [result, {"type": "null"}]}
+                return result
+            return resolved_choice
+
+        cleaned: dict[str, Any] = {}
+        for key in allowed_keys:
+            if key not in node:
+                continue
+            val = node[key]
+            if key == "properties" and isinstance(val, dict):
+                cleaned["properties"] = {prop_k: _resolve(prop_v) for prop_k, prop_v in val.items()}
+            elif key == "items" and isinstance(val, dict):
+                cleaned["items"] = _resolve(val)
+            else:
+                cleaned[key] = val
+
+        if "type" not in cleaned and "properties" in cleaned:
+            cleaned["type"] = "object"
+        return cleaned
+
+    resolved_root = _resolve(schema)
+    return resolved_root if isinstance(resolved_root, dict) else {"type": "object"}

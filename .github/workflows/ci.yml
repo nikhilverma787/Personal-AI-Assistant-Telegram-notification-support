@@ -49,6 +49,8 @@ jobs:
             tests: tests/unit/test_phase4_agent.py tests/unit/test_phase5_telegram.py
           - batch: reminder-dispatch
             tests: tests/unit/test_phase6_dispatch.py
+          - batch: rag-and-knowledge
+            tests: tests/unit/test_phase8_rag_knowledge.py
     defaults:
       run:
         working-directory: backend
@@ -65,7 +67,7 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -159,7 +161,7 @@ jobs:
       - frontend-unit-build
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

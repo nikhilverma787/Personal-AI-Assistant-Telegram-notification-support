@@ -12,6 +12,7 @@ from app.application.dto.reminders import (
 from app.application.interfaces.repositories import UnitOfWork
 from app.core.exceptions import ResourceNotFoundError
 from app.domain.reminders.entities import Reminder, ReminderStatus
+from app.workers.reminder_dispatch import notify_reminder_schedule_changed
 
 
 def _to_dto(reminder: Reminder) -> ReminderDTO:
@@ -54,6 +55,7 @@ class ReminderService:
             )
             created = await self._uow.reminders.create(reminder)
             await self._uow.commit()
+        notify_reminder_schedule_changed()
         return _to_dto(created)
 
     async def get_reminder(self, user_id: uuid.UUID, reminder_id: uuid.UUID) -> ReminderDTO:
@@ -96,6 +98,7 @@ class ReminderService:
             )
             updated = await self._uow.reminders.update(reminder)
             await self._uow.commit()
+        notify_reminder_schedule_changed()
         return _to_dto(updated)
 
     async def cancel_reminder(self, user_id: uuid.UUID, reminder_id: uuid.UUID) -> ReminderDTO:
@@ -107,4 +110,5 @@ class ReminderService:
             reminder.cancel()
             updated = await self._uow.reminders.update(reminder)
             await self._uow.commit()
+        notify_reminder_schedule_changed()
         return _to_dto(updated)

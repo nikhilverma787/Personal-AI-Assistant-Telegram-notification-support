@@ -40,6 +40,8 @@ EXPECTED_MCP_TOOLS = {
     "list_reminders",
     "search_memory",
     "save_memory",
+    "search_knowledge",
+    "save_knowledge_note",
 }
 
 

@@ -1,49 +1,77 @@
 import { observer } from "mobx-react-lite";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useStores } from "../../hooks/useStores";
-import { formatDateTimeInTimezone } from "../../utils/datetime";
+import type { MemoryItem } from "../../types/domain";
+import { COMMON_TIMEZONES, formatDateTimeInTimezone } from "../../utils/datetime";
 
 export const SettingsPage = observer(function SettingsPage() {
   const { authStore, settingsStore } = useStores();
 
   const [displayName, setDisplayName] = useState(authStore.user?.display_name ?? "");
   const [timezone, setTimezone] = useState(authStore.user?.timezone ?? "UTC");
+  const [profileDirty, setProfileDirty] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [telegramLinkedMessage, setTelegramLinkedMessage] = useState<string | null>(null);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [memCategory, setMemCategory] = useState("preference");
   const [memContent, setMemContent] = useState("");
   const [consented, setConsented] = useState(true);
+  const [memoryToDelete, setMemoryToDelete] = useState<MemoryItem | null>(null);
+
+  const currentUserTz = authStore.user?.timezone || "UTC";
+  const timezoneOptions = COMMON_TIMEZONES.includes(
+    currentUserTz as (typeof COMMON_TIMEZONES)[number],
+  )
+    ? [...COMMON_TIMEZONES]
+    : [currentUserTz, ...COMMON_TIMEZONES];
 
   useEffect(() => {
+    settingsStore.clearFeedback();
+    authStore.clearError();
     void settingsStore.loadMemories();
-  }, [settingsStore]);
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, [settingsStore, authStore]);
 
   useEffect(() => {
-    if (authStore.user) {
+    if (authStore.user && !profileDirty) {
       setDisplayName(authStore.user.display_name);
       setTimezone(authStore.user.timezone);
     }
-  }, [authStore.user]);
+  }, [authStore.user, profileDirty]);
 
   const handleSaveProfile = async (event: FormEvent) => {
     event.preventDefault();
     setProfileSaved(false);
+    setTelegramLinkedMessage(null);
+    setClipboardError(null);
+    settingsStore.clearFeedback();
     const ok = await authStore.updateProfile({
-      display_name: displayName,
+      display_name: displayName.trim(),
       timezone,
     });
     if (ok) {
+      setProfileDirty(false);
       setProfileSaved(true);
     }
   };
 
   const handleSaveMemory = async (event: FormEvent) => {
     event.preventDefault();
+    setProfileSaved(false);
+    setTelegramLinkedMessage(null);
+    setClipboardError(null);
+    authStore.clearError();
     const ok = await settingsStore.saveMemory({
-      category: memCategory,
-      content: memContent,
+      category: memCategory.trim(),
+      content: memContent.trim(),
       consented,
     });
     if (ok) {
@@ -54,6 +82,8 @@ export const SettingsPage = observer(function SettingsPage() {
   const handleSyncTelegram = async () => {
     setProfileSaved(false);
     setTelegramLinkedMessage(null);
+    setClipboardError(null);
+    settingsStore.clearFeedback();
     const ok = await authStore.syncTelegramLink();
     if (ok && authStore.user?.telegram_id) {
       setTelegramLinkedMessage(
@@ -61,6 +91,58 @@ export const SettingsPage = observer(function SettingsPage() {
       );
     }
   };
+
+  const handleSearchMemories = async (event: FormEvent) => {
+    event.preventDefault();
+    await settingsStore.loadMemories();
+  };
+
+  const handleGenerateTelegramLinkCode = async () => {
+    setProfileSaved(false);
+    setTelegramLinkedMessage(null);
+    setClipboardError(null);
+    settingsStore.clearFeedback();
+    await authStore.generateTelegramLinkCode();
+  };
+
+  const handleConfirmDeleteMemory = async () => {
+    if (!memoryToDelete) return;
+    setProfileSaved(false);
+    setTelegramLinkedMessage(null);
+    setClipboardError(null);
+    authStore.clearError();
+    await settingsStore.deleteMemory(memoryToDelete.id);
+    setMemoryToDelete(null);
+  };
+
+  const handleCopyCode = async () => {
+    const command = `/link ${authStore.telegramLinkCode?.code ?? ""}`;
+    setClipboardError(null);
+    if (!navigator.clipboard?.writeText) {
+      setClipboardError(
+        "Clipboard access is unavailable. Please copy the command manually.",
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedCode(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setCopiedCode(false);
+      setClipboardError("Could not copy to clipboard. Please copy the command manually.");
+    }
+  };
+
+  const errorBanner =
+    settingsStore.errorMessage || authStore.errorMessage || clipboardError;
+  const statusBanner = errorBanner
+    ? null
+    : settingsStore.successMessage ||
+      (profileSaved ? "Profile settings saved." : telegramLinkedMessage);
 
   return (
     <section aria-labelledby="settings-heading" className="space-y-6">
@@ -74,23 +156,21 @@ export const SettingsPage = observer(function SettingsPage() {
         </p>
       </div>
 
-      {authStore.errorMessage || settingsStore.errorMessage ? (
+      {errorBanner ? (
         <div
           role="alert"
           className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
         >
-          {authStore.errorMessage || settingsStore.errorMessage}
+          {errorBanner}
         </div>
       ) : null}
 
-      {profileSaved || telegramLinkedMessage || settingsStore.successMessage ? (
+      {statusBanner ? (
         <div
           role="status"
           className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"
         >
-          {profileSaved
-            ? "Profile settings saved."
-            : telegramLinkedMessage || settingsStore.successMessage}
+          {statusBanner}
         </div>
       ) : null}
 
@@ -111,7 +191,11 @@ export const SettingsPage = observer(function SettingsPage() {
               id="settings-display-name"
               type="text"
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
+              onChange={(e) => {
+                setDisplayName(e.target.value);
+                setProfileDirty(true);
+                setProfileSaved(false);
+              }}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
@@ -125,22 +209,26 @@ export const SettingsPage = observer(function SettingsPage() {
             <select
               id="settings-timezone"
               value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
+              onChange={(e) => {
+                setTimezone(e.target.value);
+                setProfileDirty(true);
+                setProfileSaved(false);
+              }}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             >
-              <option value="UTC">UTC</option>
-              <option value="Asia/Kolkata">Asia/Kolkata</option>
-              <option value="America/New_York">America/New_York</option>
-              <option value="America/Los_Angeles">America/Los_Angeles</option>
-              <option value="Europe/London">Europe/London</option>
+              {timezoneOptions.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
             </select>
           </div>
           <button
             type="submit"
             disabled={authStore.isSubmitting}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
           >
-            Save profile
+            {authStore.isSubmitting ? "Saving..." : "Save profile"}
           </button>
         </form>
 
@@ -155,10 +243,13 @@ export const SettingsPage = observer(function SettingsPage() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void authStore.generateTelegramLinkCode()}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              disabled={authStore.isGeneratingLinkCode}
+              onClick={() => void handleGenerateTelegramLinkCode()}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
-              Generate Telegram link code
+              {authStore.isGeneratingLinkCode
+                ? "Generating..."
+                : "Generate Telegram link code"}
             </button>
             <button
               type="button"
@@ -185,13 +276,7 @@ export const SettingsPage = observer(function SettingsPage() {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(
-                    `/link ${authStore.telegramLinkCode?.code ?? ""}`,
-                  );
-                  setCopiedCode(true);
-                  setTimeout(() => setCopiedCode(false), 2000);
-                }}
+                onClick={() => void handleCopyCode()}
                 className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
               >
                 {copiedCode ? "Copied" : "Copy command"}
@@ -202,7 +287,27 @@ export const SettingsPage = observer(function SettingsPage() {
       </div>
 
       <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h3 className="text-base font-semibold text-slate-900">Authorised Memories</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-base font-semibold text-slate-900">Authorised Memories</h3>
+          <form onSubmit={(e) => void handleSearchMemories(e)} className="flex gap-2">
+            <input
+              aria-label="Search memories"
+              type="search"
+              value={settingsStore.searchQuery}
+              onChange={(e) => settingsStore.setSearchQuery(e.target.value)}
+              placeholder="Semantic memory search..."
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={settingsStore.isLoading}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Search
+            </button>
+          </form>
+        </div>
+
         <form
           onSubmit={(e) => void handleSaveMemory(e)}
           className="grid gap-3 sm:grid-cols-4"
@@ -227,10 +332,10 @@ export const SettingsPage = observer(function SettingsPage() {
           />
           <button
             type="submit"
-            disabled={settingsStore.isSaving}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+            disabled={settingsStore.isSaving || !consented}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
           >
-            Save memory
+            {settingsStore.isSaving ? "Saving..." : "Save memory"}
           </button>
           <label className="flex items-center gap-2 text-xs text-slate-600 sm:col-span-4">
             <input
@@ -242,7 +347,9 @@ export const SettingsPage = observer(function SettingsPage() {
           </label>
         </form>
 
-        {settingsStore.memories.length === 0 ? (
+        {settingsStore.isLoading && settingsStore.memories.length === 0 ? (
+          <p className="text-sm text-slate-500">Loading memories...</p>
+        ) : settingsStore.memories.length === 0 ? (
           <p className="text-sm text-slate-500">No saved memories yet.</p>
         ) : (
           <ul className="space-y-2">
@@ -259,7 +366,7 @@ export const SettingsPage = observer(function SettingsPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void settingsStore.deleteMemory(mem.id)}
+                  onClick={() => setMemoryToDelete(mem)}
                   className="text-xs font-medium text-rose-700 hover:underline"
                 >
                   Delete
@@ -269,6 +376,20 @@ export const SettingsPage = observer(function SettingsPage() {
           </ul>
         )}
       </div>
+
+      <ConfirmDialog
+        open={memoryToDelete !== null}
+        title="Delete memory"
+        description={
+          memoryToDelete
+            ? `Delete saved ${memoryToDelete.category} memory "${memoryToDelete.content}"?`
+            : ""
+        }
+        confirmLabel="Delete memory"
+        isBusy={settingsStore.isDeleting}
+        onConfirm={() => void handleConfirmDeleteMemory()}
+        onCancel={() => setMemoryToDelete(null)}
+      />
     </section>
   );
 });
